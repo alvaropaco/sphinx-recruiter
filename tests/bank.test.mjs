@@ -1,0 +1,25 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { scenarios, rankedScenarios } from '../lib/scenarios.ts';
+import { sentenceCount } from '../lib/shared.ts';
+
+test('o banco tem fatos, responsáveis e condições distintas', () => {
+  assert.ok(scenarios.length >= 10);
+  assert.equal(new Set(scenarios.map(item => JSON.stringify(item.facts))).size, scenarios.length);
+  for (const scenario of scenarios) {
+    assert.equal(scenario.facts.length, 4);
+    assert.equal(scenario.messages.length, 2);
+    assert.match(scenario.slack, /duas frases/i);
+    assert.match(scenario.followup, /tarefa/i);
+    assert.match(scenario.followup, /planilha/i);
+    assert.match(scenario.followup, /antes de salvar/i);
+  }
+  assert.equal(rankedScenarios('logística')[0].id, 'label-reprint');
+  assert.equal(rankedScenarios('experiência em pagamentos')[0].id, 'duplicate-charge');
+});
+
+test('a resposta em inglês é limitada a duas frases e trata abreviações', () => {
+  assert.equal(sentenceCount(''), 0);
+  assert.equal(sentenceCount('I will check the order. I will reply soon.'), 2);
+  assert.equal(sentenceCount('I will check. Please wait. Thanks.'), 3);
+});

@@ -1,0 +1,48 @@
+name: Verificar MVP
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: sphinx
+          POSTGRES_DB: sphinx
+          POSTGRES_PASSWORD: sphinx-ci-temporary
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sphinx -d sphinx"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      APP_URL: http://127.0.0.1:3017
+      DATABASE_URL: postgres://sphinx:sphinx-ci-temporary@127.0.0.1:5432/sphinx
+      PROVIDER_MODE: mock
+      ADMIN_PASSWORD: fixture-ficticia-sem-uso-externo
+      SESSION_SECRET: fixture-ficticia-para-assinar-apenas-em-ci
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run migrate
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:integration
+      - name: Verificar Compose de produção
+        env:
+          POSTGRES_PASSWORD: d2608942398844c5a9bab37f4221fc83
+        run: docker compose -f compose.yaml config --quiet

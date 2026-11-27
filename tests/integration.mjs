@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { cp, mkdir } from 'node:fs/promises';
+import { once } from 'node:events';
+import { chromium, devices } from 'playwright';
+import { setTimeout as delay } from 'node:timers/promises';
+import pg from 'pg';
+import jsQR from 'jsqr';
+import pngjs from 'pngjs';
+import { scenarios } from '../lib/scenarios.ts';
+
+const { APP_URL, DATABASE_URL, ADMIN_PASSWORD, PROVIDER_MODE } = process.env;
+assert.ok(APP_URL && DATABASE_URL && ADMIN_PASSWORD && PROVIDER_MODE === 'mock');
+const url = new URL(APP_URL);
+assert.equal(url.hostname, '127.0.0.1');
+const prefix = 'QA-' + Date.now();
+const { PNG } = pngjs;
+const pool = new pg.Pool({ connectionString: DATABASE_URL });
+const servers = new Set();
+let browser;
+
+async function start() {
+  const child = spawn(process.execPath, ['.next/standalone/server.js'], {
+    env: { ...process.env, HOSTNAME: url.hostname, PORT: url.port, NEXT_TELEMETRY_DISABLED: '1' },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  servers.add(child);
+  for (let retry = 0; retry < 60; retry++) {
+    if (child.exitCode !== null) throw new Error('Servidor terminou durante a inicialização.');
+    try {
+      if ((await fetch(APP_URL + '/api/health')).ok) return child;
+    } catch {}
+    await delay(200);
+  }
+  throw new Error('Health check demorou para responder.');
+}
+
+async function stop(child) {
+  if (child.exitCode === null) {
+    const ended = once(child, 'exit');
+    child.kill();
+    await ended;
+  }
+  servers.delete(child);
+}
+
+function decode(qr) {
+  const png = PNG.sync.read(Buffer.from(qr.split(',')[1], 'base64'));
+  return jsQR(new Uint8ClampedArray(png.data), png.width, png.height).data;
+}
+
+async function post(context, path, data) {
+  return context.request.post(APP_URL + path, { data, headers: { Origin: APP_URL } });
+}
+
+async function candidate(context, invite, action, fields = {}) {
+  const res = await post(context, '/api/interview', { invite, action, ...fields });
+  assert.equal(res.status(), 200, (await res.text()).slice(0, 100));
+  return res.json();
+}
+
+async function row(id, stage) {
+  const { rows } = await pool.query('SELECT * FROM turns WHERE interview_id=$1 AND stage=$2', [id, stage]);
+  return rows[0];
+}
+
+async function waitFor(work, seconds = 15) {
+  const until = Date.now() + seconds * 1000;
+  while (Date.now() < until) {
+    const value = await work();
+    if (value) return value;
+    await delay(250);
+  }
+  throw new Error('Condição não atingida no prazo.');
+}
+
+async function finishAudio(page, label) {
+  await page.getByRole('button', { name: label, exact: true }).click();
+  await page.waitForFunction(() => {
+    const audio = document.querySelector('audio');
+    if (audio && !audio.paused && audio.playbackRate !== 12) audio.playbackRate = 12;
+    return document.body.innerText.includes('Gravando sua resposta') || !!document.querySelector('textarea');
+  });
+}
+
+async function insertIsRejected(sql, params) {
+  await assert.rejects(pool.query(sql, params), { code: '23505' });
+}
+
+async function assertSeedSimilarity() {
+  const templates = scenarios.flatMap(scenario => [
+    scenario.opening, scenario.slack, [scenario.anchor, scenario.change, scenario.followup].join(' '),
+  ]);
+  const { rows } = await pool.query(`
+    SELECT max(similarity(normalize_question(a.text),normalize_question(b.text))) AS maximum
+    FROM unnest($1::text[]) WITH ORDINALITY AS a(text,id)
+    CROSS JOIN unnest($1::text[]) WITH ORDINALITY AS b(text,id) WHERE a.id<b.id`, [templates]);
+  assert.ok(Number(rows[0].maximum) < 0.64, 'as perguntas de reserva devem passar pelo filtro de similaridade');
+}
+
+try {
+  assert.equal(Number((await pool.query('SELECT count(*) FROM interviews')).rows[0].count), 0,
+    'Use um banco de integração descartável e vazio.');
+  await assertSeedSimilarity();
+  await mkdir('.next/standalone/.next', { recursive: true });
+  await cp('.next/static', '.next/standalone/.next/static', { recursive: true });
+  await cp('public', '.next/standalone/public', { recursive: true });
+  await cp('fixtures', '.next/standalone/fixtures', { recursive: true });
+  let server = await start();
+  browser = await chromium.launch({
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+  });
+  const admin = await browser.newContext();
+  const visitor = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: 'chromium', permissions: ['microphone'] });
+  const other = await browser.newContext();
+  const outsider = await browser.newContext();
+  assert.equal((await outsider.request.get(APP_URL + '/api/admin/list')).status(), 401);
+  const adminPage = await admin.newPage();
+  await adminPage.goto(APP_URL + '/admin');
+  await adminPage.getByLabel('Senha').fill(ADMIN_PASSWORD);
+  await adminPage.getByRole('button', { name: 'Entrar', exact: true }).click();
+  await adminPage.getByRole('heading', { name: 'Entrevistas', exact: true }).waitFor();
+  await adminPage.getByRole('button', { name: 'Novo convite', exact: true }).click();
+  await adminPage.getByLabel('Identificação do candidato').fill(prefix + ' Candidata fictícia');
+  await adminPage.getByLabel('Contexto profissional').fill('Experiência fictícia em pagamentos');
+  const creation = adminPage.waitForResponse(response => response.url().endsWith('/api/admin/create'));
+  await adminPage.getByRole('button', { name: 'Gerar convite e QR code' }).click();
+  const created = await (await creation).json();
+  const artifact = adminPage.getByAltText('QR code do convite individual');
+  const scanned = decode(await artifact.getAttribute('src'));
+  assert.equal(scanned, created.link);
+  assert.equal(new URL(scanned).pathname, '/entrevista');
+  assert.match(new URL(scanned).hash, /^#[A-Za-z0-9_-]{43}$/);
+  assert.equal(new URL(scanned).search, '');
+  console.log('✓ Login privado e QR decodificado pela imagem.');
+
+  const second = await (await post(admin, '/api/admin/create', {
+    name: prefix + ' Segundo fictício', profile: 'Experiência fictícia em pagamentos', hours: 2,
+  })).json();
+  const secondToken = new URL(second.link).hash.slice(1);
+  await candidate(other, secondToken, 'state');
+  const page = await visitor.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(scanned);
+  await page.getByRole('heading', { name: 'Antes de começar' }).waitFor();
+  await page.getByRole('button', { name: 'Ativar microfone' }).click();
+  await page.getByRole('meter').waitFor();
+  await page.getByRole('checkbox').check();
+  await Promise.all([page.getByRole('button', { name: 'Iniciar entrevista' }).click(), candidate(other, secondToken, 'claim')]);
+  await page.getByRole('button', { name: 'Ouvir a entrevista' }).waitFor();
+  const token = new URL(scanned).hash.slice(1);
+  assert.equal((await post(outsider, '/api/interview', { action: 'state', invite: token })).status(), 404);
+  const assigned = (await pool.query('SELECT id,scenario_signature FROM interviews WHERE id = ANY($1::uuid[])', [[created.id, second.id]])).rows;
+  assert.equal(new Set(assigned.map(item => item.scenario_signature)).size, 2);
+  await insertIsRejected('UPDATE interviews SET scenario_signature=$2 WHERE id=$1', [second.id, assigned.find(item => item.id === created.id).scenario_signature]);
+  const initialFirst = await row(created.id, 1);
+  assert.equal(initialFirst.deadline, null);
+  assert.ok(!(await page.locator('body').innerText()).includes(initialFirst.meeting_script));
+  await insertIsRejected('UPDATE turns SET question=$2 WHERE interview_id=$1 AND stage=1', [
+    second.id, initialFirst.question.toUpperCase().replace(/[.,?!]/g, '   '),
+  ]);
+  console.log('✓ Reserva simultânea, restrições de unicidade e bloqueio em outro navegador.');
+
+  await finishAudio(page, 'Ouvir a entrevista');
+  const first = await row(created.id, 1);
+  assert.equal(first.deadline - first.opened_at, 90000);
+  await waitFor(async () => Number((await pool.query('SELECT count(*) FROM audio_chunks WHERE interview_id=$1 AND stage=1', [created.id])).rows[0].count) > 0);
+  await page.reload();
+  await page.getByRole('button', { name: 'Retomar microfone' }).click();
+  await page.getByText('Gravando sua resposta').waitFor();
+  await page.getByRole('button', { name: 'Repetir pergunta', exact: true }).click();
+  await page.locator('audio').evaluate(audio => { audio.playbackRate = 12; });
+  assert.equal((await row(created.id, 1)).deadline.getTime(), first.deadline.getTime());
+  await page.getByRole('button', { name: 'Concluir resposta' }).click();
+  await page.getByRole('heading', { name: 'Slack em inglês', exact: true }).waitFor();
+  assert.ok((await row(created.id, 1)).response.length > 15);
+  assert.equal(Number((await pool.query('SELECT count(*) FROM audio_chunks WHERE interview_id=$1 AND stage=1', [created.id])).rows[0].count), 0);
+  console.log('✓ Gravação, descarte do áudio bruto, retomada e repetição com prazo preservado.');
+
+  await finishAudio(page, 'Ouvir a pergunta');
+  const slack = page.getByRole('textbox', { name: 'Sua resposta em inglês' });
+  const message = 'I’ll notify the lead. I’ll send an update after confirmation.';
+  await slack.fill(message);
+  await waitFor(async () => (await row(created.id, 2)).draft === message);
+  await page.reload();
+  await page.getByRole('textbox', { name: 'Sua resposta em inglês' }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Sua resposta em inglês' }).inputValue(), message);
+  const deadline = (await row(created.id, 2)).deadline.getTime();
+  const excessive = await post(visitor, '/api/interview', {
+    invite: token, action: 'draft', stage: 2, revision: Date.now() + 500, text: 'I will check. Please wait. Thanks.',
+  });
+  assert.equal(excessive.status(), 422);
+  await visitor.setOffline(true);
+  const finalText = 'I’ll notify the lead. I’ll confirm the next update with you.';
+  await page.getByRole('textbox', { name: 'Sua resposta em inglês' }).fill(finalText);
+  await delay(Math.max(0, deadline - Date.now() + 1300));
+  await visitor.setOffline(false);
+  await page.getByRole('heading', { name: 'Mudança de cenário', exact: true }).waitFor({ timeout: 15000 });
+  const timed = await row(created.id, 2);
+  assert.equal(timed.response, finalText);
+  assert.equal(timed.completion_reason, 'timeout');
+  assert.equal(timed.deadline.getTime(), deadline);
+  assert.ok(timed.submitted_at.getTime() >= deadline);
+  const third = await row(created.id, 3);
+  assert.equal(third.reference_source, 'meeting');
+  assert.ok((await row(created.id, 1)).response.includes(third.reference_quote));
+  assert.ok(third.question.includes(third.reference_quote));
+  console.log('✓ Limite real de 90 segundos, recuperação offline do texto e terceira pergunta ligada à resposta.');
+
+  await finishAudio(page, 'Ouvir a pergunta');
+  await delay(900);
+  await page.getByRole('button', { name: 'Concluir resposta' }).click();
+  await page.getByRole('heading', { name: 'Entrevista enviada' }).waitFor();
+  assert.equal((await pool.query('SELECT count(*) FROM turns WHERE interview_id=$1', [created.id])).rows[0].count, '3');
+  assert.equal((await candidate(visitor, token, 'finish', { stage: 3 })).status, 'completed');
+  assert.deepEqual(errors, []);
+
+  const detailPath = '/api/admin/detail?id=' + created.id;
+  const before = await (await admin.request.get(APP_URL + detailPath)).json();
+  assert.equal(before.status, 'completed');
+  assert.equal(Object.keys(before.evaluation).length, 5);
+  assert.equal(before.turns.length, 3);
+  assert.ok(before.evaluation.listening.evidence);
+  await adminPage.getByRole('button', { name: new RegExp(prefix + ' Candidata fictícia') }).click();
+  await adminPage.getByRole('heading', { name: 'Avaliação e revisão humana' }).waitFor();
+  await adminPage.getByLabel('Sua nota em Decisão de escalonar').selectOption('2');
+  await adminPage.getByLabel('Comentários da revisão').fill('Comentário fictício para verificar persistência.');
+  await adminPage.getByRole('button', { name: 'Salvar revisão' }).click();
+  await adminPage.getByRole('status').filter({ hasText: 'Revisão salva.' }).first().waitFor();
+
+  await stop(server);
+  server = await start();
+  const after = await (await admin.request.get(APP_URL + detailPath)).json();
+  assert.equal(after.reviewer_scores.escalation, 2);
+  assert.match(after.reviewer_notes, /verificar persistência/);
+  assert.deepEqual(after.turns, before.turns);
+  assert.deepEqual(after.evaluation, before.evaluation);
+  console.log('✓ Três etapas completas, avaliação e revisão humana preservadas após reiniciar a aplicação.');
+
+  await pool.query("UPDATE turns SET deadline=clock_timestamp()-interval '27 seconds', opened_at=clock_timestamp()-interval '117 seconds' WHERE interview_id=$1 AND stage=1", [second.id]);
+  await waitFor(async () => (await row(second.id, 1)).completion_reason === 'timeout');
+  await waitFor(async () => (await candidate(other, secondToken, 'state')).stage === 2);
+  await candidate(other, secondToken, 'begin', { stage: 2 });
+  await candidate(other, secondToken, 'finish', { stage: 2, text: '', revision: Date.now() });
+  await waitFor(async () => (await row(second.id, 3))?.reference_source === 'fact');
+  console.log('✓ Encerramento automático sem navegador e mudança de cenário pela referência de reserva.');
+
+  const overdue = await (await post(admin, '/api/admin/create', { name: prefix + ' Convite fictício expirado' })).json();
+  await pool.query("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [overdue.id]);
+  const expired = await candidate(outsider, new URL(overdue.link).hash.slice(1), 'state');
+  assert.equal(expired.status, 'expired');
+  for (let index = 0; index < scenarios.length - 2; index++) {
+    const next = await (await post(admin, '/api/admin/create', { name: prefix + ' Reserva fictícia ' + index })).json();
+    const code = new URL(next.link).hash.slice(1);
+    await candidate(other, code, 'state');
+    assert.equal((await candidate(other, code, 'claim')).status, 'active');
+  }
+  const remaining = await (await admin.request.get(APP_URL + '/api/admin/list')).json();
+  assert.equal(remaining.remaining, 0);
+  assert.equal((await post(admin, '/api/admin/create', { name: prefix + ' Sem cenário' })).status(), 409);
+  console.log('✓ Convite expirado e esgotamento do banco sem reciclagem.');
+} finally {
+  await browser?.close();
+  for (const child of servers) await stop(child);
+  await pool.end();
+}

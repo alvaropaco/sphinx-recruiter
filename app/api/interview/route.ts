@@ -1,0 +1,127 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { transaction } from '../../../lib/db';
+import { begin, claim, currentTurn, guideFor, recordEvent, speech, state, UPLOAD_GRACE_SECONDS } from '../../../lib/interviews';
+import { BROWSER_COOKIE, bodyJson, checkOrigin, cookie, failure, hash, HttpError, json, limitedBody, privateHeaders, token, tokenPattern } from '../../../lib/security';
+import { sentenceCount } from '../../../lib/shared';
+
+export const runtime = 'nodejs';
+const requestSchema = z.object({
+  invite: z.string().regex(tokenPattern),
+  action: z.enum(['state', 'claim', 'speech', 'begin', 'draft', 'finish', 'issue']),
+  stage: z.number().int().min(1).max(3).optional(),
+  clip: z.enum(['intro', 'meeting', 'question']).optional(),
+  text: z.string().max(600).optional(),
+  revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  issue: z.enum(['microfone', 'gravacao', 'conexao', 'reproducao', 'armazenamento']).optional(),
+});
+
+type RequestData = z.infer<typeof requestSchema>;
+
+function browser(request: NextRequest) {
+  const value = request.cookies.get(BROWSER_COOKIE)?.value;
+  return value && tokenPattern.test(value) ? value : undefined;
+}
+
+async function changeTurn(invite: string, browserHash: string, data: RequestData) {
+  await transaction(async client => {
+    const interview = await guideFor(invite, browserHash, client, true);
+    if (interview.status !== 'active' || interview.stage !== data.stage) return;
+    const turn = await currentTurn(client, interview, true);
+    if (data.action === 'issue' && data.issue) {
+      await recordEvent(client, interview.id, interview.stage, data.issue);
+      return;
+    }
+    if (!turn.deadline || turn.submitted_at) return;
+    const now = Date.now();
+    const deadline = turn.deadline.getTime();
+    if (now >= deadline + UPLOAD_GRACE_SECONDS * 1000) return;
+    if (data.text !== undefined && data.revision !== undefined && turn.stage === 2
+      && (data.action === 'finish' || now < deadline)) {
+      if (sentenceCount(data.text) > 2) throw new HttpError(422, 'duas_frases');
+      await client.query(
+        'UPDATE turns SET draft=$3,draft_revision=$4 WHERE interview_id=$1 AND stage=$2 AND draft_revision<$4',
+        [interview.id, turn.stage, data.text, data.revision]);
+    }
+    if (data.action === 'finish') {
+      await client.query(
+        `UPDATE turns SET submitted_at=clock_timestamp(),
+           completion_reason=CASE WHEN clock_timestamp()>=deadline THEN 'timeout' ELSE 'manual' END
+         WHERE interview_id=$1 AND stage=$2`, [interview.id, turn.stage]);
+    }
+  });
+  return json(await state(invite, browserHash));
+}
+
+async function upload(request: NextRequest) {
+  const invite = request.headers.get('x-interview') || '';
+  const checked = z.object({
+    invite: z.string().regex(tokenPattern),
+    stage: z.union([z.literal(1), z.literal(3)]),
+    segment: z.uuid(),
+    part: z.number().int().min(0).max(179),
+    rate: z.number().int().min(8000).max(96000),
+  }).safeParse({
+    invite, stage: Number(request.headers.get('x-stage')),
+    segment: request.headers.get('x-segment'),
+    part: Number(request.headers.get('x-part') ?? -1),
+    rate: Number(request.headers.get('x-sample-rate')),
+  });
+  const secret = browser(request);
+  if (!secret || !checked.success) throw new HttpError(400, 'dados_invalidos');
+  const { stage, segment, part, rate } = checked.data;
+  const bytes = await limitedBody(request, 400_000);
+  if (bytes.length < 2 || bytes.length % 2) throw new HttpError(400, 'dados_invalidos');
+  const accepted = await transaction(async client => {
+    const interview = await guideFor(hash(invite), hash(secret), client, true);
+    if (interview.status !== 'active' || interview.stage !== stage) return false;
+    const turn = await currentTurn(client, interview, true);
+    if (turn.submitted_at || !turn.deadline || Date.now() >= turn.deadline.getTime() + UPLOAD_GRACE_SECONDS * 1000) return false;
+    const { rows: [budget] } = await client.query(
+      `SELECT coalesce(sum(octet_length(bytes)),0)::int AS total,count(DISTINCT segment)::int AS segments,
+         coalesce(bool_or(segment=$3 AND part=$4),false) AS duplicate,
+         coalesce(bool_or(segment=$3),false) AS known,
+         coalesce(bool_or(segment=$3 AND sample_rate<>$5),false) AS wrong_rate
+       FROM audio_chunks WHERE interview_id=$1 AND stage=$2`, [interview.id, stage, segment, part, rate]);
+    if (budget.duplicate) return true;
+    if (budget.total + bytes.length > 22_000_000 || (budget.segments >= 12 && !budget.known) || budget.wrong_rate) {
+      throw new HttpError(413, 'limite_audio');
+    }
+    await client.query(
+      'INSERT INTO audio_chunks(interview_id,stage,segment,part,sample_rate,bytes) VALUES ($1,$2,$3,$4,$5,$6)',
+      [interview.id, stage, segment, part, rate, bytes]);
+    return true;
+  });
+  return json({ accepted });
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    checkOrigin(request);
+    if (request.headers.get('content-type') === 'application/octet-stream') return await upload(request);
+    const parsed = requestSchema.safeParse(await bodyJson(request));
+    if (!parsed.success) throw new HttpError(400, 'dados_invalidos');
+    const data = parsed.data;
+    const invite = hash(data.invite);
+    const existingBrowser = browser(request);
+    if (!existingBrowser && data.action !== 'state') throw new HttpError(403, 'navegador');
+    const secret = existingBrowser ?? token();
+    const browserHash = hash(secret);
+    if (data.action === 'state') {
+      const response = json(await state(invite, browserHash));
+      if (!existingBrowser) response.cookies.set(BROWSER_COOKIE, secret, cookie(60 * 60 * 24 * 30));
+      return response;
+    }
+    if (data.action === 'claim') return json(await claim(invite, browserHash));
+    if (!data.stage) throw new HttpError(400, 'dados_invalidos');
+    if (data.action === 'begin') return json(await begin(invite, browserHash, data.stage));
+    if (data.action === 'speech' && data.clip) {
+      const bytes = await speech(invite, browserHash, data.clip, data.stage);
+      return new NextResponse(new Uint8Array(bytes), { headers: { ...privateHeaders, 'Content-Type': 'audio/mpeg' } });
+    }
+    if (['draft','finish','issue'].includes(data.action)) return await changeTurn(invite, browserHash, data);
+    throw new HttpError(400, 'dados_invalidos');
+  } catch (error) {
+    return failure(error);
+  }
+}
