@@ -3,7 +3,9 @@ services:
     build: .
     restart: unless-stopped
     expose:
-      - '3000'
+      - '3017'
+    labels:
+      traefik.docker.network: ${COOLIFY_RESOURCE_UUID:-default}
     environment:
       APP_URL: ${APP_URL:-http://localhost:3000}
       PROVIDER_MODE: ${PROVIDER_MODE:-live}
@@ -20,7 +22,7 @@ services:
       ELEVENLABS_STT_MODEL: ${ELEVENLABS_STT_MODEL:-scribe_v3}
       ELEVENLABS_ZERO_RETENTION: ${ELEVENLABS_ZERO_RETENTION:-false}
     healthcheck:
-      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3017/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 4
