@@ -148,8 +148,22 @@ try {
   await page.getByRole('button', { name: 'Ativar microfone' }).click();
   await page.getByRole('meter').waitFor();
   await page.getByRole('checkbox').check();
+  const interviewApi = '**/api/interview';
+  await page.route(interviewApi, route => {
+    if (route.request().postDataJSON()?.action !== 'speech') return route.continue();
+    return route.fulfill({ status: 503, json: { error: 'servico_voz_indisponivel' } });
+  });
   await Promise.all([page.getByRole('button', { name: 'Iniciar entrevista' }).click(), candidate(other, secondToken, 'claim')]);
+  await page.getByRole('alert').filter({ hasText: 'O serviço de voz está indisponível.' }).waitFor();
+  assert.equal((await row(created.id, 1)).deadline, null);
+  await visitor.setOffline(true);
+  await page.getByRole('status').filter({ hasText: 'Sem conexão.' }).waitFor();
+  assert.equal(await page.getByText('O navegador tentará enviar o que foi capturado', { exact: false }).count(), 0);
+  await visitor.setOffline(false);
+  await page.unroute(interviewApi);
+  await page.getByRole('button', { name: 'Carregar áudio' }).click();
   await page.getByRole('button', { name: 'Ouvir a entrevista' }).waitFor();
+  console.log('✓ Falha no serviço de voz e reconexão mantêm o prazo intacto.');
   const token = new URL(scanned).hash.slice(1);
   assert.equal((await post(outsider, '/api/interview', { action: 'state', invite: token })).status(), 404);
   const assigned = (await pool.query('SELECT id,scenario_signature FROM interviews WHERE id = ANY($1::uuid[])', [[created.id, second.id]])).rows;

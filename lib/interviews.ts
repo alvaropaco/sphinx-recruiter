@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 import { configuration } from './config';
 import { db, transaction } from './db';
-import { generateQuestions, synthesize } from './providers';
+import { generateQuestions, ProviderError, synthesize } from './providers';
 import { getScenario, rankedScenarios, scenarios, type Scenario } from './scenarios';
 import { hash, HttpError } from './security';
 import { INTRO, TURN_SECONDS, type CandidateState } from './shared';
@@ -156,9 +156,10 @@ export async function speech(inviteHash: string, browserHash: string, clip: stri
     const audio = await synthesize(script, meetingId, clip === 'intro');
     if (!isPrivateQuote) await db().query('INSERT INTO speech_cache VALUES ($1,$2) ON CONFLICT DO NOTHING', [key, audio]);
     return audio;
-  } catch {
-    await recordEvent(db(), interview.id, stage, 'sintese');
-    throw new HttpError(503, 'sintese');
+  } catch (error) {
+    const paymentIssue = error instanceof ProviderError && error.reason === 'payment';
+    await recordEvent(db(), interview.id, stage, paymentIssue ? 'sintese_pagamento' : 'sintese');
+    throw new HttpError(503, paymentIssue ? 'servico_voz_indisponivel' : 'sintese');
   }
 }
 

@@ -27,6 +27,7 @@ const statusOptions = ['pending', 'active', 'completed', 'failed'] as const;
 const labelsEvents: Record<string, string> = {
   microfone: 'Microfone indisponível', gravacao: 'Gravação interrompida', conexao: 'Falha de conexão',
   reproducao: 'Falha de reprodução', armazenamento: 'Falha de armazenamento de áudio', sintese: 'Falha na síntese de voz',
+  sintese_pagamento: 'Síntese bloqueada por pendência de pagamento na ElevenLabs',
   redacao_indisponivel: 'Perguntas de reserva usadas', redacao_similar: 'Redação similar rejeitada',
   adaptacao_indisponivel: 'Adaptação local usada', transcricao: 'Falha de transcrição', sem_transcricao: 'Sem transcrição disponível',
   avaliacao: 'Falha na avaliação sugerida', processamento: 'Falha de processamento', banco_esgotado: 'Banco de perguntas esgotado',

@@ -11,6 +11,7 @@ type Capture = { node: AudioWorkletNode; silence: GainNode; stop?: () => void };
 const errors: Record<string, string> = {
   convite_indisponivel: 'Este convite está indisponível ou já foi iniciado em outro navegador.',
   sintese: 'O áudio está temporariamente indisponível. Tente carregar novamente.',
+  servico_voz_indisponivel: 'O serviço de voz está indisponível. Se o problema persistir, fale com o responsável pela entrevista.',
   duas_frases: 'Use até duas frases em inglês.',
   microfone: 'Ative a permissão do microfone e tente novamente.',
   armazenamento: 'O navegador restringiu o salvamento local. A gravação ainda pode ser enviada enquanto a conexão estiver disponível.',
@@ -522,12 +523,13 @@ export function Interview() {
       </div>}
       <p className="question">{state.question}</p>
       <audio ref={audio} preload="auto" playsInline />
-      {!online && <p role="status" className="notice">{errors.conexao}</p>}
+      {!online && <p role="status" className="notice">{state.deadline && !state.processing
+        ? errors.conexao : 'Sem conexão. Conecte-se à internet para continuar.'}</p>}
       {message && <p className="notice" role="alert">{message}</p>}
       {waiting ? <p role="status" className="working">Salvando a resposta e preparando a próxima etapa…</p> :
         !state.deadline ? <div className="actions">
           {waitingToBegin ? <button disabled={!online} onClick={() => void beginTurn(stage)}>Iniciar o tempo</button> :
-            <button disabled={playing || busy} onClick={() => {
+            <button disabled={!online || playing || busy} onClick={() => {
               if (loaded) void playQuestion();
               else {
                 setBusy(true);

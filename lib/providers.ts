@@ -12,7 +12,7 @@ function object(properties: Schema) {
 
 const text = { type: 'string' };
 export class ProviderError extends Error {
-  constructor(readonly provider: 'llm' | 'tts' | 'stt') { super(provider); }
+  constructor(readonly provider: 'llm' | 'tts' | 'stt', readonly reason?: 'payment') { super(provider); }
 }
 
 async function structured<T>(model: string, system: string, data: unknown, schema: Schema, validator: z.ZodType<T>) {
@@ -123,9 +123,13 @@ export async function synthesize(script: string, meetingId?: string, intro = fal
       headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY!, 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: script, model_id: config.ttsModel }),
     });
-    if (!response.ok) throw new Error();
+    if (!response.ok) {
+      const problem = response.status === 401 ? await response.json().catch(() => null) : null;
+      throw new ProviderError('tts', problem?.detail?.status === 'payment_issue' ? 'payment' : undefined);
+    }
     return Buffer.from(await response.arrayBuffer());
-  } catch {
+  } catch (error) {
+    if (error instanceof ProviderError) throw error;
     throw new ProviderError('tts');
   }
 }
