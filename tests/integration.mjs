@@ -156,6 +156,13 @@ try {
   assert.equal(pendingA.status, 'pending');
   assert.equal(pendingB.status, 'pending');
   assert.equal((await pool.query('SELECT count(*) FROM interviews WHERE public_invite_id=$1', [shared.id])).rows[0].count, '2');
+  const [startedA, startedB] = await Promise.all([
+    candidate(sharedA, sharedToken, 'claim', { email: 'pessoa-a@example.test' }),
+    candidate(sharedB, sharedToken, 'claim', { email: 'pessoa-b@example.test' }),
+  ]);
+  assert.equal(startedA.status, 'active');
+  assert.equal(startedB.status, 'active');
+  assert.notEqual(startedA.id, startedB.id);
   assert.equal((await (await admin.request.get(APP_URL + '/api/admin/invite?id=' + shared.id)).json()).link, shared.link);
   await sharedA.close();
   await sharedB.close();
@@ -304,7 +311,7 @@ try {
   await pool.query("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [overdue.id]);
   const expired = await candidate(outsider, new URL(overdue.link).hash.slice(1), 'state');
   assert.equal(expired.status, 'expired');
-  for (let index = 0; index < scenarios.length - 2; index++) {
+  for (let index = 0; index < scenarios.length - 4; index++) {
     const next = await (await post(admin, '/api/admin/create', { name: prefix + ' Reserva fictícia ' + index })).json();
     const code = new URL(next.link).hash.slice(1);
     await candidate(other, code, 'state');
