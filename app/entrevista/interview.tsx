@@ -48,6 +48,7 @@ export function Interview() {
   const playback = useRef<{ stage: number; position: number; urls: Partial<Record<Clip, string>> }>({ stage: 0, position: 0, urls: {} });
   const textRef = useRef({ text: '', revision: 0 });
   const finishLock = useRef(false);
+  const disconnectionStage = useRef<number>(undefined);
   const activeStage = state?.status === 'active' ? state.stage : undefined;
   const stage = activeStage ?? 0;
   const isOral = stage === 1 || stage === 3;
@@ -107,7 +108,10 @@ export function Interview() {
     void refresh(key).catch(error => setMessage(friendly(error)));
     void purgeOldChunks().catch(() => {});
     const timer = window.setInterval(() => setCurrentTime(Date.now() + offset.current), 200);
-    const network = () => setOnline(navigator.onLine);
+    const network = () => {
+      setOnline(navigator.onLine);
+      if (!navigator.onLine) disconnectionStage.current = snapshot.current?.stage;
+    };
     window.addEventListener('online', network);
     window.addEventListener('offline', network);
     return () => {
@@ -124,6 +128,14 @@ export function Interview() {
   function issue(code: string, turn = snapshot.current?.stage) {
     if (invite && turn) void request(invite, 'issue', { stage: turn, issue: code }).catch(() => {});
   }
+
+  useEffect(() => {
+    const interrupted = disconnectionStage.current;
+    if (online && invite && interrupted) {
+      disconnectionStage.current = undefined;
+      issue('conexao', interrupted);
+    }
+  }, [online, invite]);
 
   function releaseMic() {
     const current = microphone.current;

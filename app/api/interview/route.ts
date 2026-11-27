@@ -26,12 +26,12 @@ function browser(request: NextRequest) {
 async function changeTurn(invite: string, browserHash: string, data: RequestData) {
   await transaction(async client => {
     const interview = await guideFor(invite, browserHash, client, true);
-    if (interview.status !== 'active' || interview.stage !== data.stage) return;
-    const turn = await currentTurn(client, interview, true);
-    if (data.action === 'issue' && data.issue) {
-      await recordEvent(client, interview.id, interview.stage, data.issue);
+    if (data.action === 'issue' && data.issue && data.stage && interview.browser_hash && data.stage <= interview.stage) {
+      await recordEvent(client, interview.id, data.stage, data.issue);
       return;
     }
+    if (interview.status !== 'active' || interview.stage !== data.stage) return;
+    const turn = await currentTurn(client, interview, true);
     if (!turn.deadline || turn.submitted_at) return;
     const now = Date.now();
     const deadline = turn.deadline.getTime();

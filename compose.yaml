@@ -41,7 +41,7 @@ services:
     volumes:
       - interview_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U "$$${POSTGRES_USER}" -d "$$${POSTGRES_DB}"']
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'sphinx', '-d', 'sphinx']
       interval: 10s
       timeout: 3s
       retries: 6
