@@ -169,7 +169,17 @@ try {
   await page.unroute(interviewApi);
   await page.getByRole('button', { name: 'Carregar áudio' }).click();
   await page.getByRole('button', { name: 'Ouvir a entrevista' }).waitFor();
-  console.log('✓ Falha no serviço de voz e reconexão mantêm o prazo intacto.');
+  await page.route('**/api/health', route => route.abort());
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+    window.dispatchEvent(new Event('offline'));
+  });
+  await waitFor(async () => !(await page.getByRole('button', { name: 'Ouvir a entrevista' }).isEnabled()));
+  await page.unroute('**/api/health');
+  await waitFor(async () => page.getByRole('button', { name: 'Ouvir a entrevista' }).isEnabled());
+  assert.equal((await row(created.id, 1)).deadline, null);
+  await page.evaluate(() => { delete navigator.onLine; });
+  console.log('✓ Falha no serviço de voz, reconexão e sinal offline incorreto mantêm o prazo intacto.');
   const token = new URL(scanned).hash.slice(1);
   assert.equal((await post(outsider, '/api/interview', { action: 'state', invite: token })).status(), 404);
   const assigned = (await pool.query('SELECT id,scenario_signature FROM interviews WHERE id = ANY($1::uuid[])', [[created.id, second.id]])).rows;

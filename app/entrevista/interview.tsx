@@ -37,6 +37,7 @@ export function Interview() {
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [draft, setDraft] = useState('');
   const [online, setOnline] = useState(true);
+  const onlineRef = useRef(true);
   const [email, setEmail] = useState('');
   const [consent, setConsent] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
@@ -57,11 +58,14 @@ export function Interview() {
   const seconds = state?.deadline ? Math.max(0, Math.ceil((state.deadline - currentTime) / 1000)) : null;
   const waiting = !!state?.processing || finishing;
 
+  useEffect(() => { onlineRef.current = online; }, [online]);
+
   async function request(key: string, action: string, fields: Record<string, unknown> = {}) {
     const response = await fetch('/api/interview', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ invite: key, action, ...fields }), signal: AbortSignal.timeout(28000),
     });
+    setOnline(true);
     if (!response.ok) throw new Error((await response.json()).error);
     return response;
   }
@@ -110,14 +114,30 @@ export function Interview() {
     void refresh(key).catch(error => setMessage(friendly(error)));
     void purgeOldChunks().catch(() => {});
     const timer = window.setInterval(() => setCurrentTime(Date.now() + offset.current), 200);
-    const network = () => {
-      setOnline(navigator.onLine);
-      if (!navigator.onLine) disconnectionStage.current = snapshot.current?.stage;
+    const checkConnection = async () => {
+      try {
+        const result = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        if (result.ok) setOnline(true);
+      } catch {
+        // The next check will retry while the device is disconnected.
+      }
     };
+    const network = () => {
+      if (!navigator.onLine) {
+        disconnectionStage.current = snapshot.current?.stage;
+        setOnline(false);
+      }
+      void checkConnection();
+    };
+    const retry = window.setInterval(() => {
+      if (!navigator.onLine || !onlineRef.current) void checkConnection();
+    }, 5000);
     window.addEventListener('online', network);
     window.addEventListener('offline', network);
+    void checkConnection();
     return () => {
       clearInterval(timer);
+      clearInterval(retry);
       window.removeEventListener('online', network);
       window.removeEventListener('offline', network);
       for (const url of Object.values(playback.current.urls)) URL.revokeObjectURL(url);
@@ -316,7 +336,7 @@ export function Interview() {
       pendingCaptures.current.add(saved);
       void saved.finally(() => {
         pendingCaptures.current.delete(saved);
-        if (navigator.onLine && !finishLock.current) void flushChunks(id, turn).catch(() => {});
+        if (!finishLock.current) void flushChunks(id, turn).catch(() => {});
       });
     };
     node.onprocessorerror = () => {
@@ -404,7 +424,7 @@ export function Interview() {
       if (next.stage === 2 && (result.processing || result.stage !== 2)) clearDraft(next.id);
       sync(result);
     } catch (error) {
-      setMessage(navigator.onLine ? friendly(error) : errors.conexao);
+      setMessage(friendly(error));
       issue('conexao');
     } finally {
       finishLock.current = false;
