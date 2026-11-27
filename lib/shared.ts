@@ -7,7 +7,7 @@ export const CRITERIA = [
 ] as const;
 
 export const STAGES = ['Reunião em inglês', 'Slack em inglês', 'Mudança de cenário'] as const;
-export const INTRO = 'Olá, sou a Esfinge do Plantão. Vamos passar por três momentos de um atendimento fictício. Você terá noventa segundos para cada resposta.';
+export const INTRO = 'Olá! Sou a Esfinge do 0xAI Career vetting system. Vou apresentar três enigmas sobre o mesmo caso. Você terá noventa segundos para resolver cada um.';
 export const TURN_SECONDS = 90;
 
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });

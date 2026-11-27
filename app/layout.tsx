@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './style.css';
 
 export const metadata: Metadata = {
-  title: 'Esfinge do Plantão',
+  title: '0xAI Career vetting system',
   description: 'Entrevista de operações e comunicação',
   robots: { index: false, follow: false },
 };

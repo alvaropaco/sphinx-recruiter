@@ -133,6 +133,11 @@ try {
   assert.equal(new URL(scanned).pathname, '/entrevista');
   assert.match(new URL(scanned).hash, /^#[A-Za-z0-9_-]{43}$/);
   assert.equal(new URL(scanned).search, '');
+  const permanent = await (await post(admin, '/api/admin/create', {
+    name: prefix + ' Sem expiração', hours: null,
+  })).json();
+  assert.equal(permanent.expiresAt, null);
+  assert.equal((await (await admin.request.get(APP_URL + '/api/admin/invite?id=' + permanent.id)).json()).link, permanent.link);
   console.log('✓ Login privado e QR decodificado pela imagem.');
 
   const second = await (await post(admin, '/api/admin/create', {
@@ -147,13 +152,14 @@ try {
   await page.getByRole('heading', { name: 'Antes de começar' }).waitFor();
   await page.getByRole('button', { name: 'Ativar microfone' }).click();
   await page.getByRole('meter').waitFor();
+  await page.getByLabel('Seu e-mail para contato').fill('candidata@example.test');
   await page.getByRole('checkbox').check();
   const interviewApi = '**/api/interview';
   await page.route(interviewApi, route => {
     if (route.request().postDataJSON()?.action !== 'speech') return route.continue();
     return route.fulfill({ status: 503, json: { error: 'servico_voz_indisponivel' } });
   });
-  await Promise.all([page.getByRole('button', { name: 'Iniciar entrevista' }).click(), candidate(other, secondToken, 'claim')]);
+  await Promise.all([page.getByRole('button', { name: 'Iniciar entrevista' }).click(), candidate(other, secondToken, 'claim', { email: 'segundo@example.test' })]);
   await page.getByRole('alert').filter({ hasText: 'O serviço de voz está indisponível.' }).waitFor();
   assert.equal((await row(created.id, 1)).deadline, null);
   await visitor.setOffline(true);
@@ -168,6 +174,7 @@ try {
   assert.equal((await post(outsider, '/api/interview', { action: 'state', invite: token })).status(), 404);
   const assigned = (await pool.query('SELECT id,scenario_signature FROM interviews WHERE id = ANY($1::uuid[])', [[created.id, second.id]])).rows;
   assert.equal(new Set(assigned.map(item => item.scenario_signature)).size, 2);
+  assert.equal((await (await admin.request.get(APP_URL + '/api/admin/detail?id=' + created.id)).json()).candidate_email, 'candidata@example.test');
   await insertIsRejected('UPDATE interviews SET scenario_signature=$2 WHERE id=$1', [second.id, assigned.find(item => item.id === created.id).scenario_signature]);
   const initialFirst = await row(created.id, 1);
   assert.equal(initialFirst.deadline, null);
@@ -269,7 +276,7 @@ try {
     const next = await (await post(admin, '/api/admin/create', { name: prefix + ' Reserva fictícia ' + index })).json();
     const code = new URL(next.link).hash.slice(1);
     await candidate(other, code, 'state');
-    assert.equal((await candidate(other, code, 'claim')).status, 'active');
+    assert.equal((await candidate(other, code, 'claim', { email: 'reserva@example.test' })).status, 'active');
   }
   const remaining = await (await admin.request.get(APP_URL + '/api/admin/list')).json();
   assert.equal(remaining.remaining, 0);

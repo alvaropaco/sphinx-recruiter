@@ -3,7 +3,7 @@ export type Interview = {
   status: 'pending' | 'active' | 'completed' | 'failed';
   profile: string;
   browser_hash: string | null;
-  expires_at: Date;
+  expires_at: Date | null;
   claimed_at: Date | null;
   scenario_id: string | null;
   stage: number;

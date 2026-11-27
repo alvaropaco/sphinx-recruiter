@@ -10,6 +10,7 @@ const requestSchema = z.object({
   invite: z.string().regex(tokenPattern),
   action: z.enum(['state', 'claim', 'speech', 'begin', 'draft', 'finish', 'issue']),
   stage: z.number().int().min(1).max(3).optional(),
+  email: z.email().max(254).optional(),
   clip: z.enum(['intro', 'meeting', 'question']).optional(),
   text: z.string().max(600).optional(),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
@@ -112,7 +113,10 @@ export async function POST(request: NextRequest) {
       if (!existingBrowser) response.cookies.set(BROWSER_COOKIE, secret, cookie(60 * 60 * 24 * 30));
       return response;
     }
-    if (data.action === 'claim') return json(await claim(invite, browserHash));
+    if (data.action === 'claim') {
+      if (!data.email) throw new HttpError(422, 'email');
+      return json(await claim(invite, browserHash, data.email));
+    }
     if (!data.stage) throw new HttpError(400, 'dados_invalidos');
     if (data.action === 'begin') return json(await begin(invite, browserHash, data.stage));
     if (data.action === 'speech' && data.clip) {

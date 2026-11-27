@@ -159,3 +159,32 @@ blockquote { color: var(--muted); border-left: 2px solid var(--line); padding-le
   .score-row { grid-template-columns: 1fr; gap: .25rem; }
   .score-row .field { max-width: 11rem; }
 }
+
+/* Career interface */
+:root {
+  --bg: #080d17;
+  --panel: #101a29;
+  --subtle: #162437;
+  --line: #283b4f;
+  --text: #f4f8fa;
+  --muted: #a5b5c4;
+  --accent: #a5f3d3;
+  --accent-hover: #d0ffeb;
+  --green: #a5f3d3;
+  --warn: #ffd89c;
+}
+body {
+  background: radial-gradient(ellipse at 80% -20%, #193d40 0%, transparent 44%), var(--bg);
+  font-family: 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+}
+.header { background: #0b1320e8; backdrop-filter: blur(18px); border-color: #233345; }
+.brand { letter-spacing: -.025em; }
+.mark { color: var(--accent); }
+.card { background: linear-gradient(145deg, #142334, #101a29 65%); border-color: #2c4053; border-radius: 1.25rem; box-shadow: 0 20px 60px #02071166; }
+.eyebrow { text-transform: uppercase; letter-spacing: .09em; }
+button { color: #09231e; border-radius: .72rem; }
+button.secondary { background: #1a2c3e; }
+button.secondary:hover:not(:disabled), button.secondary[aria-pressed=true] { background: #244453; border-color: #72cdb0; }
+.timer { background: #163a38; border-color: #3b806e; }
+.progress [aria-current=step] { background: #173d39; border-color: #65bd9d; }
+.status.active { color: var(--accent); background: #183d38; }

@@ -5,14 +5,14 @@ import { CRITERIA, STAGES } from '../../lib/shared';
 
 type Status = 'pending' | 'active' | 'completed' | 'failed';
 type ListItem = {
-  id: string; candidate_name: string; status: Status; stage: number; expires_at: string;
+  id: string; candidate_name: string; status: Status; stage: number; expires_at: string | null;
   created_at: string; completed_at: string | null; bank_issue: boolean;
 };
 type Scores = Partial<Record<typeof CRITERIA[number][0], number | null>>;
-type Invitation = { id?: string; link: string; expiresAt: string; qr: string };
+type Invitation = { id?: string; link: string; expiresAt: string | null; qr: string };
 type InterviewDetail = {
-  id: string; candidate_name: string; profile: string; status: Status; can_share: boolean;
-  created_at: string; expires_at: string; reviewer_scores: Scores; reviewer_notes: string;
+  id: string; candidate_name: string; candidate_email: string | null; profile: string; status: Status; can_share: boolean;
+  created_at: string; expires_at: string | null; reviewer_scores: Scores; reviewer_notes: string;
   evaluation: Record<string, { score: number; evidence: string; rationale: string }> | null;
   events: { stage: number; code: string; attempts: number; last_seen: string }[];
   turns: {
@@ -63,6 +63,7 @@ export function Admin() {
   const [mark, setMark] = useState<Scores>({});
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
+  const [neverExpires, setNeverExpires] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
 
   function handle(error: unknown) {
@@ -131,10 +132,11 @@ export function Admin() {
     const fields = new FormData(form);
     void run(async () => {
       setInvite(await api('create', {
-        name: fields.get('name'), profile: fields.get('profile'), hours: Number(fields.get('hours')),
+        name: fields.get('name'), profile: fields.get('profile'), hours: neverExpires ? null : Number(fields.get('hours')),
       }));
       form.reset();
       setShowCreate(false);
+      setNeverExpires(false);
       await list();
     });
   }
@@ -152,7 +154,7 @@ export function Admin() {
     <div>
       <div className="eyebrow">Compartilhar convite</div>
       <h2>Convite individual</h2>
-      <p>Expira em {date(invite.expiresAt)}</p>
+      <p>{invite.expiresAt ? 'Expira em ' + date(invite.expiresAt) : 'Sem expiração'}</p>
       <label className="field">Link do candidato<input readOnly value={invite.link} onFocus={event => event.target.select()} /></label>
       <button className="secondary" onClick={() => void run(async () => {
         await navigator.clipboard.writeText(invite.link);
@@ -189,7 +191,7 @@ export function Admin() {
     {!detail || detail.id !== view ? !error && <p role="status">Carregando entrevista…</p> : <>
       <section className="admin-heading">
         <div><div className="eyebrow">Revisão da entrevista</div><h1>{detail.candidate_name}</h1>
-          <p>{detail.profile || 'Contexto profissional não informado'}</p></div>
+          <p>{detail.candidate_email || 'E-mail ainda não informado'}</p><p>{detail.profile || 'Contexto profissional não informado'}</p></div>
         <span className={'status ' + detail.status}>{labels[detail.status]}</span>
       </section>
       {detail.can_share && <button className="secondary" disabled={busy} onClick={() => void run(async () => {
@@ -261,7 +263,8 @@ export function Admin() {
     {showCreate && <section className="card"><h2>Novo convite</h2><form onSubmit={create}>
       <label className="field">Identificação do candidato<input name="name" required maxLength={150} placeholder="Nome ou referência interna" /></label>
       <label className="field">Contexto profissional (opcional)<textarea name="profile" rows={3} maxLength={2000} placeholder="Ex. experiência com operações e logística" /></label>
-      <label className="field">Validade em horas<input name="hours" type="number" min={1} max={168} defaultValue={48} required /></label>
+      <label className="check"><input type="checkbox" name="never" checked={neverExpires} onChange={event => setNeverExpires(event.target.checked)} /> Convite sem expiração</label>
+      <label className="field">Validade em horas<input name="hours" type="number" min={1} max={168} defaultValue={48} disabled={neverExpires} required={!neverExpires} /></label>
       <button disabled={busy}>Gerar convite e QR code</button>
     </form></section>}
     {invitation}
@@ -274,7 +277,7 @@ export function Admin() {
       {items.length ? <ul className="session-list">{items.map(item => <li key={item.id}>
         <button className="session-link" onClick={() => navigate(item.id)}>
           <span><strong>{item.candidate_name}</strong><small>{date(item.created_at)}</small></span>
-          <span className={'status ' + item.status}>{item.status === 'pending' && Date.parse(item.expires_at) <= Date.now() ? 'Expirado' : labels[item.status]}</span>
+          <span className={'status ' + item.status}>{item.status === 'pending' && item.expires_at && Date.parse(item.expires_at) <= Date.now() ? 'Expirado' : labels[item.status]}</span>
         </button>
         {item.bank_issue && <p className="small notice">Banco de perguntas esgotado para esta sessão.</p>}
       </li>)}</ul> : <p className="empty">Nenhuma sessão nesta situação.</p>}

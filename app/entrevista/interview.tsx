@@ -37,6 +37,7 @@ export function Interview() {
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [draft, setDraft] = useState('');
   const [online, setOnline] = useState(true);
+  const [email, setEmail] = useState('');
   const [consent, setConsent] = useState(false);
   const audio = useRef<HTMLAudioElement>(null);
   const offset = useRef(0);
@@ -239,7 +240,7 @@ export function Interview() {
   async function claim() {
     setBusy(true);
     setMessage('');
-    try { sync(await (await request(invite, 'claim')).json()); }
+    try { sync(await (await request(invite, 'claim', { email: email.trim() })).json()); }
     catch (error) { setMessage(friendly(error)); }
     finally { setBusy(false); }
   }
@@ -483,13 +484,14 @@ export function Interview() {
         {micReady && <meter aria-label="Nível do microfone" min={0} max={100} value={level} />}
         {micTested && <span role="status" className="success">Sinal detectado</span>}
       </div>
+      <label className="field">Seu e-mail para contato<input type="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} placeholder="voce@exemplo.com" /></label>
       <div className="privacy">
         <h2>Como suas respostas são usadas</h2>
-        <p>O responsável pela vaga verá suas respostas, transcrições e uma avaliação sugerida. A ElevenLabs processa a voz e a OpenAI ajuda a preparar perguntas e a avaliação. O áudio registrado é descartado após a transcrição. O teste do microfone fica neste dispositivo.</p>
+        <p>O responsável pela vaga verá seu e-mail, suas respostas, transcrições e uma avaliação sugerida. Seu e-mail será usado para contato sobre o resultado. A ElevenLabs processa a voz e a OpenAI ajuda a preparar perguntas e a avaliação. O áudio registrado é descartado após a transcrição. O teste do microfone fica neste dispositivo.</p>
         <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Li e concordo em iniciar a entrevista.</label>
       </div>
       {message && <p className="notice" role="alert">{message}</p>}
-      <button disabled={busy || !consent || !micReady} onClick={() => void claim()}>{busy ? 'Preparando…' : 'Iniciar entrevista'}</button>
+      <button disabled={busy || !consent || !micReady || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())} onClick={() => void claim()}>{busy ? 'Preparando…' : 'Iniciar entrevista'}</button>
     </section>
   </main>;
 
@@ -501,7 +503,7 @@ export function Interview() {
       failed: ['Entrevista interrompida', 'As respostas recebidas ficam preservadas. O responsável pela vaga pode tentar reprocessá-las.'],
     }[state.status];
     return <main className="frame narrow journey"><section className="card hero">
-      <div className="eyebrow">Esfinge do Plantão</div><h1>{content[0]}</h1><p>{content[1]}</p>
+      <div className="eyebrow">0xAI Career vetting system</div><h1>{content[0]}</h1><p>{content[1]}</p>
       {state.status === 'failed' && <button className="secondary" onClick={() => void refresh().catch(error => setMessage(friendly(error)))}>Verificar situação</button>}
       {message && <p role="alert">{message}</p>}
     </section></main>;

@@ -1,4 +1,4 @@
-# Esfinge do Plantão
+# 0xAI Career vetting system
 
 Entrevista individual para trabalho de operações, comunicação em inglês e uso de IA. O painel privado em `/admin` cria convites e reúne as respostas, a avaliação sugerida e a revisão humana.
 
@@ -28,7 +28,7 @@ As chamadas usam o endpoint Responses com Structured Outputs da OpenAI e os endp
 
 ## Comportamento operacional
 
-- Cada convite expira para novos acessos e se vincula ao navegador no primeiro início. O fragmento da URL guarda o token e o servidor armazena seu hash. O valor recuperável para compartilhar fica criptografado até a sessão começar. Preservar o cookie e a URL permite retomar no mesmo navegador.
+- Cada convite pode ter validade definida ou não expirar e se vincula ao navegador no primeiro início. O candidato informa seu e-mail para contato. O fragmento da URL guarda o token e o servidor armazena seu hash. O valor recuperável para compartilhar fica criptografado até a sessão começar. Preservar o cookie e a URL permite retomar no mesmo navegador.
 - O banco tem dez cenários iniciais. O perfil profissional influencia a ordem de seleção. Cada cenário tem fatos e uma decisão central fixos. A aplicação serializa a reserva no PostgreSQL, aplica chaves únicas e compara trigramas para rejeitar redações muito parecidas. A autoria dos fatos fica no banco de cenários. O modelo pode reescrever as instruções e selecionar um trecho literal da resposta como referência para a terceira pergunta.
 - O prazo é de 90 segundos a partir do fim da sequência de áudio. O cliente para a captura no prazo e usa até 25 segundos adicionais para entregar dados já capturados durante uma interrupção de conexão. O servidor conclui a etapa com os dados recebidos quando termina essa janela. A retomada e o replay preservam o prazo original.
 - O navegador envia blocos de áudio durante a etapa e mantém os blocos pendentes em IndexedDB quando disponível. A ElevenLabs recebe a gravação por turno após o envio ou o vencimento. O banco descarta cada trecho bruto depois que seu texto é gravado. Falhas de processamento são tentadas novamente. O painel permite reprocessar uma sessão que esgotou as tentativas automáticas.

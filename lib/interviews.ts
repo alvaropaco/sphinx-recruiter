@@ -72,7 +72,7 @@ export async function state(inviteHash: string, browserHash: string): Promise<Ca
   const snapshot = { mock: configuration().mock, now: Date.now() };
   const interview = await guideFor(inviteHash, browserHash);
   if (interview.status === 'pending') {
-    if (interview.expires_at.getTime() <= snapshot.now) return { ...snapshot, status: 'expired' };
+    if (interview.expires_at && interview.expires_at.getTime() <= snapshot.now) return { ...snapshot, status: 'expired' };
     const remaining = await remainingScenarios();
     return { ...snapshot, status: remaining ? 'pending' : 'empty' };
   }
@@ -86,9 +86,9 @@ export async function state(inviteHash: string, browserHash: string): Promise<Ca
   };
 }
 
-export async function claim(inviteHash: string, browserHash: string) {
+export async function claim(inviteHash: string, browserHash: string, email: string) {
   const interview = await guideFor(inviteHash, browserHash);
-  if (interview.status !== 'pending' || interview.expires_at.getTime() <= Date.now()) return state(inviteHash, browserHash);
+  if (interview.status !== 'pending' || (interview.expires_at && interview.expires_at.getTime() <= Date.now())) return state(inviteHash, browserHash);
   const ranked = rankedScenarios(interview.profile);
   const taken = await takenScenarios(db());
   const suggested = ranked.find(scenario => !taken.has(scenarioSignature(scenario)));
@@ -100,7 +100,7 @@ export async function claim(inviteHash: string, browserHash: string) {
 
   await transaction(async client => {
     const fresh = await guideFor(inviteHash, browserHash, client, true);
-    if (fresh.status !== 'pending' || fresh.expires_at.getTime() <= Date.now()) return;
+    if (fresh.status !== 'pending' || (fresh.expires_at && fresh.expires_at.getTime() <= Date.now())) return;
     await client.query('SELECT pg_advisory_xact_lock($1)', [availabilityLock]);
     const used = await takenScenarios(client);
     for (const scenario of ranked) {
@@ -118,7 +118,7 @@ export async function claim(inviteHash: string, browserHash: string) {
         if (pair.rows[0].conflict) continue;
         await client.query(
           `UPDATE interviews SET browser_hash=$2,claimed_at=now(),scenario_id=$3,scenario_signature=$4,
-            status='active',invite_secret=NULL WHERE id=$1`, [fresh.id, browserHash, scenario.id, signature]);
+            status='active',invite_secret=NULL,candidate_email=$5 WHERE id=$1`, [fresh.id, browserHash, scenario.id, signature, email]);
         await client.query(
           `INSERT INTO turns (interview_id,stage,question,meeting_script,messages)
            VALUES ($1,1,$2,$3,NULL),($1,2,$4,NULL,$5)`, [fresh.id, opening, scenario.meeting, slack, JSON.stringify(scenario.messages)]);

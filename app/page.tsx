@@ -7,7 +7,7 @@ export default function Home() {
     <main className="frame narrow home">
       <section className="card hero">
         <Mark />
-        <h1>Esfinge do Plantão</h1>
+        <h1>0xAI Career vetting system</h1>
         <p>Abra o link ou leia o QR code do seu convite para acessar a entrevista.</p>
       </section>
     </main>

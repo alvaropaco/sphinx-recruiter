@@ -15,7 +15,7 @@ function requireId(value: unknown) {
   return result.data;
 }
 
-async function invitation(secret: string, expiresAt: Date) {
+async function invitation(secret: string, expiresAt: Date | null) {
   const link = configuration().origin + '/entrevista#' + secret;
   return { link, qr: await QRCode.toDataURL(link, { margin: 4, width: 336, errorCorrectionLevel: 'M' }), expiresAt };
 }
@@ -60,8 +60,8 @@ export async function GET(request: NextRequest, context: Context) {
     const id = requireId(request.nextUrl.searchParams.get('id'));
     if (action === 'detail') {
       const [details, turns, events] = await Promise.all([
-        db().query(`SELECT id,candidate_name,profile,stage,status,created_at,expires_at,completed_at,evaluation,reviewer_scores,reviewer_notes,
-          invite_secret IS NOT NULL AND expires_at>now() AS can_share FROM interviews WHERE id=$1`, [id]),
+        db().query(`SELECT id,candidate_name,candidate_email,profile,stage,status,created_at,expires_at,completed_at,evaluation,reviewer_scores,reviewer_notes,
+          invite_secret IS NOT NULL AND (expires_at IS NULL OR expires_at>now()) AS can_share FROM interviews WHERE id=$1`, [id]),
         db().query(`SELECT stage,question,messages,meeting_script,opened_at,deadline,submitted_at,completion_reason,
           reference_source,reference_quote,response,draft FROM turns WHERE interview_id=$1 ORDER BY stage`, [id]),
         db().query('SELECT stage,code,attempts,last_seen FROM technical_events WHERE interview_id=$1 ORDER BY last_seen DESC', [id]),
@@ -71,7 +71,7 @@ export async function GET(request: NextRequest, context: Context) {
     }
     if (action === 'invite') {
       const { rows: [row] } = await db().query(
-        "SELECT invite_secret,expires_at FROM interviews WHERE id=$1 AND status='pending' AND expires_at>now()", [id]);
+        "SELECT invite_secret,expires_at FROM interviews WHERE id=$1 AND status='pending' AND (expires_at IS NULL OR expires_at>now())", [id]);
       if (!row?.invite_secret) throw new HttpError(404, 'convite_indisponivel');
       return json(await invitation(unseal(row.invite_secret), row.expires_at));
     }
@@ -84,7 +84,7 @@ export async function GET(request: NextRequest, context: Context) {
 const createSchema = z.object({
   name: z.string().trim().min(1).max(150),
   profile: z.string().trim().max(2000).default(''),
-  hours: z.number().int().min(1).max(168).default(48),
+  hours: z.number().int().min(1).max(168).nullable().default(48),
 });
 
 const reviewSchema = z.object({
@@ -112,7 +112,7 @@ export async function POST(request: NextRequest, context: Context) {
       if (!await remainingScenarios()) throw new HttpError(409, 'banco_esgotado');
       const secret = token();
       const { name, profile, hours } = parsed.data;
-      const expiresAt = new Date(Date.now() + hours * 3600_000);
+      const expiresAt = hours === null ? null : new Date(Date.now() + hours * 3600_000);
       const artifact = await invitation(secret, expiresAt);
       const { rows: [row] } = await db().query(
         'INSERT INTO interviews(candidate_name,profile,invite_hash,invite_secret,expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id',

@@ -11,7 +11,7 @@ export function Mark() {
 
 export function Header({ tail }: { tail?: React.ReactNode }) {
   return <header className="header"><div className="frame header-body">
-    <Link className="brand" href="/"><Mark /><span>Esfinge do Plantão</span></Link>
+    <Link className="brand" href="/"><Mark /><span>0xAI Career vetting system</span></Link>
     {tail}
   </div></header>;
 }
