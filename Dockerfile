@@ -21,4 +21,4 @@ COPY --from=build --chown=node:node /app/db ./db
 COPY --from=build --chown=node:node /app/scripts/migrate.mjs ./scripts/migrate.mjs
 USER node
 EXPOSE 3000
-CMD ["sh", "-c", "node scripts/migrate.mjs && exec node server.js"]
+CMD ["sh", "-c", ": \"${ADMIN_PASSWORD:?Defina ADMIN_PASSWORD}\" \"${SESSION_SECRET:?Defina SESSION_SECRET}\" && node scripts/migrate.mjs && exec node server.js"]

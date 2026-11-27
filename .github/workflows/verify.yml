@@ -45,4 +45,6 @@ jobs:
       - name: Verificar Compose de produção
         env:
           POSTGRES_PASSWORD: d2608942398844c5a9bab37f4221fc83
-        run: docker compose -f compose.yaml config --quiet
+        run: |
+          docker compose -f compose.yaml config --quiet
+          env -u ADMIN_PASSWORD -u SESSION_SECRET -u POSTGRES_PASSWORD docker compose -f compose.yaml config --quiet

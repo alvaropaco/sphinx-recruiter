@@ -7,9 +7,9 @@ services:
     environment:
       APP_URL: ${APP_URL:-http://localhost:3000}
       PROVIDER_MODE: ${PROVIDER_MODE:-live}
-      DATABASE_URL: postgres://sphinx:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}@db:5432/sphinx
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Defina ADMIN_PASSWORD}
-      SESSION_SECRET: ${SESSION_SECRET:?Defina SESSION_SECRET}
+      DATABASE_URL: postgres://sphinx:${POSTGRES_PASSWORD:-}@db:5432/sphinx
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_QUESTION_MODEL: ${OPENAI_QUESTION_MODEL:-gpt-4o-mini}
       OPENAI_EVALUATION_MODEL: ${OPENAI_EVALUATION_MODEL:-gpt-4o-mini}
@@ -37,7 +37,7 @@ services:
     environment:
       POSTGRES_DB: sphinx
       POSTGRES_USER: sphinx
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - interview_data:/var/lib/postgresql/data
     healthcheck:
