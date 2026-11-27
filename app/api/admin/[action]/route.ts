@@ -87,7 +87,6 @@ export async function GET(request: NextRequest, context: Context) {
 const createSchema = z.object({
   name: z.string().trim().min(1).max(150),
   profile: z.string().trim().max(2000).default(''),
-  public: z.boolean().default(false),
   hours: z.number().int().min(1).max(168).nullable().default(48),
 });
 
@@ -118,10 +117,9 @@ export async function POST(request: NextRequest, context: Context) {
       const { name, profile, hours } = parsed.data;
       const expiresAt = hours === null ? null : new Date(Date.now() + hours * 3600_000);
       const artifact = await invitation(secret, expiresAt);
-      const sql = parsed.data.public
-        ? 'INSERT INTO public_invites(label,profile,invite_hash,invite_secret,expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id'
-        : 'INSERT INTO interviews(candidate_name,profile,invite_hash,invite_secret,expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id';
-      const { rows: [row] } = await db().query(sql, [name, profile, hash(secret), seal(secret), expiresAt]);
+      const { rows: [row] } = await db().query(
+        'INSERT INTO public_invites(label,profile,invite_hash,invite_secret,expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+        [name, profile, hash(secret), seal(secret), expiresAt]);
       return json({ ...artifact, id: row.id }, 201);
     }
     if (action === 'review') {

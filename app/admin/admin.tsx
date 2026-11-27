@@ -132,7 +132,7 @@ export function Admin() {
     const fields = new FormData(form);
     void run(async () => {
       setInvite(await api('create', {
-        name: fields.get('name'), profile: fields.get('profile'), hours: neverExpires ? null : Number(fields.get('hours')), public: true,
+        name: fields.get('name'), profile: fields.get('profile'), hours: neverExpires ? null : Number(fields.get('hours')),
       }));
       form.reset();
       setShowCreate(false);
@@ -150,7 +150,7 @@ export function Admin() {
   }
 
   const invitation = invite && <section className="card invite">
-    <img src={invite.qr} width={168} height={168} alt="QR code do convite individual" />
+    <img src={invite.qr} width={168} height={168} alt="QR code do convite público" />
     <div>
       <div className="eyebrow">Compartilhar convite</div>
       <h2>Link e QR code</h2>

@@ -124,15 +124,10 @@ try {
   await adminPage.getByRole('button', { name: 'Novo convite', exact: true }).click();
   await adminPage.getByLabel('Nome do convite').fill(prefix + ' Candidata fictícia');
   await adminPage.getByLabel('Contexto profissional').fill('Experiência fictícia em pagamentos');
-  await adminPage.route('**/api/admin/create', route => {
-    const data = { ...route.request().postDataJSON(), public: false };
-    return route.continue({ postData: JSON.stringify(data) });
-  });
   const creation = adminPage.waitForResponse(response => response.url().endsWith('/api/admin/create'));
   await adminPage.getByRole('button', { name: 'Gerar convite e QR code' }).click();
   const created = await (await creation).json();
-  await adminPage.unroute('**/api/admin/create');
-  const artifact = adminPage.getByAltText('QR code do convite individual');
+  const artifact = adminPage.getByAltText('QR code do convite público');
   const scanned = decode(await artifact.getAttribute('src'));
   assert.equal(scanned, created.link);
   assert.equal(new URL(scanned).pathname, '/entrevista');
@@ -144,7 +139,7 @@ try {
   assert.equal(permanent.expiresAt, null);
   assert.equal((await (await admin.request.get(APP_URL + '/api/admin/invite?id=' + permanent.id)).json()).link, permanent.link);
   const shared = await (await post(admin, '/api/admin/create', {
-    name: prefix + ' Link compartilhado', hours: null, public: true,
+    name: prefix + ' Link compartilhado', hours: null,
   })).json();
   const sharedToken = new URL(shared.link).hash.slice(1);
   const sharedA = await browser.newContext();
@@ -174,11 +169,13 @@ try {
   })).json();
   const secondToken = new URL(second.link).hash.slice(1);
   await candidate(other, secondToken, 'state');
+  second.id = (await pool.query('SELECT id FROM interviews WHERE public_invite_id=$1', [second.id])).rows[0].id;
   const page = await visitor.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(scanned);
   await page.getByRole('heading', { name: 'Antes de começar' }).waitFor();
+  created.id = (await pool.query('SELECT id FROM interviews WHERE public_invite_id=$1', [created.id])).rows[0].id;
   await page.getByRole('button', { name: 'Ativar microfone' }).click();
   await page.getByRole('meter').waitFor();
   await page.getByLabel('Seu e-mail para contato').fill('candidata@example.test');
@@ -210,7 +207,7 @@ try {
   await page.evaluate(() => { delete navigator.onLine; });
   console.log('✓ Falha no serviço de voz, reconexão e sinal offline incorreto mantêm o prazo intacto.');
   const token = new URL(scanned).hash.slice(1);
-  assert.equal((await post(outsider, '/api/interview', { action: 'state', invite: token })).status(), 404);
+  assert.equal((await post(outsider, '/api/interview', { action: 'state', invite: token })).status(), 200);
   const assigned = (await pool.query('SELECT id,scenario_signature FROM interviews WHERE id = ANY($1::uuid[])', [[created.id, second.id]])).rows;
   assert.equal(new Set(assigned.map(item => item.scenario_signature)).size, 2);
   assert.equal((await (await admin.request.get(APP_URL + '/api/admin/detail?id=' + created.id)).json()).candidate_email, 'candidata@example.test');
@@ -283,7 +280,7 @@ try {
   assert.equal(Object.keys(before.evaluation).length, 5);
   assert.equal(before.turns.length, 3);
   assert.ok(before.evaluation.listening.evidence);
-  await adminPage.getByRole('button', { name: new RegExp(prefix + ' Candidata fictícia') }).click();
+  await adminPage.getByRole('button', { name: new RegExp('candidata@example.test') }).click();
   await adminPage.getByRole('heading', { name: 'Avaliação e revisão humana' }).waitFor();
   await adminPage.getByLabel('Sua nota em Decisão de escalonar').selectOption('2');
   await adminPage.getByLabel('Comentários da revisão').fill('Comentário fictício para verificar persistência.');
@@ -308,9 +305,9 @@ try {
   console.log('✓ Encerramento automático sem navegador e mudança de cenário pela referência de reserva.');
 
   const overdue = await (await post(admin, '/api/admin/create', { name: prefix + ' Convite fictício expirado' })).json();
-  await pool.query("UPDATE interviews SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [overdue.id]);
-  const expired = await candidate(outsider, new URL(overdue.link).hash.slice(1), 'state');
-  assert.equal(expired.status, 'expired');
+  await pool.query("UPDATE public_invites SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [overdue.id]);
+  const expired = await post(outsider, '/api/interview', { action: 'state', invite: new URL(overdue.link).hash.slice(1) });
+  assert.equal(expired.status(), 410);
   for (let index = 0; index < scenarios.length - 4; index++) {
     const next = await (await post(admin, '/api/admin/create', { name: prefix + ' Reserva fictícia ' + index })).json();
     const code = new URL(next.link).hash.slice(1);
