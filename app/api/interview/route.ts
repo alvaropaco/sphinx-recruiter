@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { transaction } from '../../../lib/db';
 import { begin, claim, currentTurn, guideFor, recordEvent, speech, state, UPLOAD_GRACE_SECONDS } from '../../../lib/interviews';
 import { BROWSER_COOKIE, bodyJson, checkOrigin, cookie, failure, hash, HttpError, json, limitedBody, privateHeaders, token, tokenPattern } from '../../../lib/security';
+import { resolveInvite } from '../../../lib/public-invites';
 import { sentenceCount } from '../../../lib/shared';
 
 export const runtime = 'nodejs';
@@ -71,10 +72,11 @@ async function upload(request: NextRequest) {
   const secret = browser(request);
   if (!secret || !checked.success) throw new HttpError(400, 'dados_invalidos');
   const { stage, segment, part, rate } = checked.data;
+  const resolved = await resolveInvite(invite, secret);
   const bytes = await limitedBody(request, 400_000);
   if (bytes.length < 2 || bytes.length % 2) throw new HttpError(400, 'dados_invalidos');
   const accepted = await transaction(async client => {
-    const interview = await guideFor(hash(invite), hash(secret), client, true);
+    const interview = await guideFor(resolved, hash(secret), client, true);
     if (interview.status !== 'active' || interview.stage !== stage) return false;
     const turn = await currentTurn(client, interview, true);
     if (turn.submitted_at || !turn.deadline || Date.now() >= turn.deadline.getTime() + UPLOAD_GRACE_SECONDS * 1000) return false;
@@ -103,11 +105,11 @@ export async function POST(request: NextRequest) {
     const parsed = requestSchema.safeParse(await bodyJson(request));
     if (!parsed.success) throw new HttpError(400, 'dados_invalidos');
     const data = parsed.data;
-    const invite = hash(data.invite);
     const existingBrowser = browser(request);
     if (!existingBrowser && data.action !== 'state') throw new HttpError(403, 'navegador');
     const secret = existingBrowser ?? token();
     const browserHash = hash(secret);
+    const invite = await resolveInvite(data.invite, secret);
     if (data.action === 'state') {
       const response = json(await state(invite, browserHash));
       if (!existingBrowser) response.cookies.set(BROWSER_COOKIE, secret, cookie(60 * 60 * 24 * 30));

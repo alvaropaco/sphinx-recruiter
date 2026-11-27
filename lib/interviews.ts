@@ -118,7 +118,8 @@ export async function claim(inviteHash: string, browserHash: string, email: stri
         if (pair.rows[0].conflict) continue;
         await client.query(
           `UPDATE interviews SET browser_hash=$2,claimed_at=now(),scenario_id=$3,scenario_signature=$4,
-            status='active',invite_secret=NULL,candidate_email=$5 WHERE id=$1`, [fresh.id, browserHash, scenario.id, signature, email]);
+            status='active',invite_secret=NULL,candidate_email=$5,
+            candidate_name=CASE WHEN public_invite_id IS NULL THEN candidate_name ELSE $5 END WHERE id=$1`, [fresh.id, browserHash, scenario.id, signature, email]);
         await client.query(
           `INSERT INTO turns (interview_id,stage,question,meeting_script,messages)
            VALUES ($1,1,$2,$3,NULL),($1,2,$4,NULL,$5)`, [fresh.id, opening, scenario.meeting, slack, JSON.stringify(scenario.messages)]);

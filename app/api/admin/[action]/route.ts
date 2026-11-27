@@ -49,13 +49,14 @@ export async function GET(request: NextRequest, context: Context) {
     if (!isAdmin(request)) throw new HttpError(401, 'login');
     const { action } = await context.params;
     if (action === 'list') {
-      const [results, remaining] = await Promise.all([
+      const [results, remaining, links] = await Promise.all([
         db().query(`SELECT id,candidate_name,status,stage,expires_at,created_at,completed_at,
            EXISTS(SELECT 1 FROM technical_events e WHERE e.interview_id=i.id AND code='banco_esgotado') AS bank_issue
            FROM interviews i ORDER BY created_at DESC`),
         remainingScenarios(),
+        db().query('SELECT id,label,created_at,expires_at FROM public_invites ORDER BY created_at DESC'),
       ]);
-      return json({ interviews: results.rows, remaining });
+      return json({ interviews: results.rows, remaining, links: links.rows });
     }
     const id = requireId(request.nextUrl.searchParams.get('id'));
     if (action === 'detail') {
@@ -71,7 +72,9 @@ export async function GET(request: NextRequest, context: Context) {
     }
     if (action === 'invite') {
       const { rows: [row] } = await db().query(
-        "SELECT invite_secret,expires_at FROM interviews WHERE id=$1 AND status='pending' AND (expires_at IS NULL OR expires_at>now())", [id]);
+        `SELECT invite_secret,expires_at FROM public_invites WHERE id=$1 AND (expires_at IS NULL OR expires_at>now())
+         UNION ALL
+         SELECT invite_secret,expires_at FROM interviews WHERE id=$1 AND status='pending' AND (expires_at IS NULL OR expires_at>now())`, [id]);
       if (!row?.invite_secret) throw new HttpError(404, 'convite_indisponivel');
       return json(await invitation(unseal(row.invite_secret), row.expires_at));
     }
@@ -84,6 +87,7 @@ export async function GET(request: NextRequest, context: Context) {
 const createSchema = z.object({
   name: z.string().trim().min(1).max(150),
   profile: z.string().trim().max(2000).default(''),
+  public: z.boolean().default(false),
   hours: z.number().int().min(1).max(168).nullable().default(48),
 });
 
@@ -114,9 +118,10 @@ export async function POST(request: NextRequest, context: Context) {
       const { name, profile, hours } = parsed.data;
       const expiresAt = hours === null ? null : new Date(Date.now() + hours * 3600_000);
       const artifact = await invitation(secret, expiresAt);
-      const { rows: [row] } = await db().query(
-        'INSERT INTO interviews(candidate_name,profile,invite_hash,invite_secret,expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id',
-        [name, profile, hash(secret), seal(secret), expiresAt]);
+      const sql = parsed.data.public
+        ? 'INSERT INTO public_invites(label,profile,invite_hash,invite_secret,expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id'
+        : 'INSERT INTO interviews(candidate_name,profile,invite_hash,invite_secret,expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id';
+      const { rows: [row] } = await db().query(sql, [name, profile, hash(secret), seal(secret), expiresAt]);
       return json({ ...artifact, id: row.id }, 201);
     }
     if (action === 'review') {

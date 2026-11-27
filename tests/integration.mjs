@@ -122,11 +122,16 @@ try {
   await adminPage.getByRole('button', { name: 'Entrar', exact: true }).click();
   await adminPage.getByRole('heading', { name: 'Entrevistas', exact: true }).waitFor();
   await adminPage.getByRole('button', { name: 'Novo convite', exact: true }).click();
-  await adminPage.getByLabel('Identificação do candidato').fill(prefix + ' Candidata fictícia');
+  await adminPage.getByLabel('Nome do convite').fill(prefix + ' Candidata fictícia');
   await adminPage.getByLabel('Contexto profissional').fill('Experiência fictícia em pagamentos');
+  await adminPage.route('**/api/admin/create', route => {
+    const data = { ...route.request().postDataJSON(), public: false };
+    return route.continue({ postData: JSON.stringify(data) });
+  });
   const creation = adminPage.waitForResponse(response => response.url().endsWith('/api/admin/create'));
   await adminPage.getByRole('button', { name: 'Gerar convite e QR code' }).click();
   const created = await (await creation).json();
+  await adminPage.unroute('**/api/admin/create');
   const artifact = adminPage.getByAltText('QR code do convite individual');
   const scanned = decode(await artifact.getAttribute('src'));
   assert.equal(scanned, created.link);
@@ -138,6 +143,23 @@ try {
   })).json();
   assert.equal(permanent.expiresAt, null);
   assert.equal((await (await admin.request.get(APP_URL + '/api/admin/invite?id=' + permanent.id)).json()).link, permanent.link);
+  const shared = await (await post(admin, '/api/admin/create', {
+    name: prefix + ' Link compartilhado', hours: null, public: true,
+  })).json();
+  const sharedToken = new URL(shared.link).hash.slice(1);
+  const sharedA = await browser.newContext();
+  const sharedB = await browser.newContext();
+  const [pendingA, pendingB] = await Promise.all([
+    candidate(sharedA, sharedToken, 'state'),
+    candidate(sharedB, sharedToken, 'state'),
+  ]);
+  assert.equal(pendingA.status, 'pending');
+  assert.equal(pendingB.status, 'pending');
+  assert.equal((await pool.query('SELECT count(*) FROM interviews WHERE public_invite_id=$1', [shared.id])).rows[0].count, '2');
+  assert.equal((await (await admin.request.get(APP_URL + '/api/admin/invite?id=' + shared.id)).json()).link, shared.link);
+  await sharedA.close();
+  await sharedB.close();
+  console.log('✓ Link público pode ser aberto por pessoas em navegadores distintos.');
   console.log('✓ Login privado e QR decodificado pela imagem.');
 
   const second = await (await post(admin, '/api/admin/create', {

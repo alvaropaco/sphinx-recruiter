@@ -10,6 +10,7 @@ type Capture = { node: AudioWorkletNode; silence: GainNode; stop?: () => void };
 
 const errors: Record<string, string> = {
   convite_indisponivel: 'Este convite está indisponível ou já foi iniciado em outro navegador.',
+  convite_expirado: 'Este convite expirou. Peça um novo link ao responsável pela entrevista.',
   sintese: 'O áudio está temporariamente indisponível. Tente carregar novamente.',
   servico_voz_indisponivel: 'O serviço de voz está indisponível. Se o problema persistir, fale com o responsável pela entrevista.',
   duas_frases: 'Use até duas frases em inglês.',

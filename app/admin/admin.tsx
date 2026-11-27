@@ -21,7 +21,7 @@ type InterviewDetail = {
     opened_at: string | null; deadline: string | null; submitted_at: string | null; completion_reason: string | null;
   }[];
 };
-type Results = { interviews: ListItem[]; remaining: number };
+type Results = { interviews: ListItem[]; remaining: number; links: { id: string; label: string; expires_at: string | null; created_at: string }[] };
 const labels: Record<Status, string> = { pending: 'Pendente', active: 'Em andamento', completed: 'Concluída', failed: 'Com falha' };
 const statusOptions = ['pending', 'active', 'completed', 'failed'] as const;
 const labelsEvents: Record<string, string> = {
@@ -132,7 +132,7 @@ export function Admin() {
     const fields = new FormData(form);
     void run(async () => {
       setInvite(await api('create', {
-        name: fields.get('name'), profile: fields.get('profile'), hours: neverExpires ? null : Number(fields.get('hours')),
+        name: fields.get('name'), profile: fields.get('profile'), hours: neverExpires ? null : Number(fields.get('hours')), public: true,
       }));
       form.reset();
       setShowCreate(false);
@@ -153,9 +153,9 @@ export function Admin() {
     <img src={invite.qr} width={168} height={168} alt="QR code do convite individual" />
     <div>
       <div className="eyebrow">Compartilhar convite</div>
-      <h2>Convite individual</h2>
+      <h2>Link e QR code</h2>
       <p>{invite.expiresAt ? 'Expira em ' + date(invite.expiresAt) : 'Sem expiração'}</p>
-      <label className="field">Link do candidato<input readOnly value={invite.link} onFocus={event => event.target.select()} /></label>
+      <label className="field">Link público<input readOnly value={invite.link} onFocus={event => event.target.select()} /></label>
       <button className="secondary" onClick={() => void run(async () => {
         await navigator.clipboard.writeText(invite.link);
         setSaved('Link copiado.');
@@ -261,13 +261,25 @@ export function Admin() {
     {!listing?.remaining && <p className="notice">O banco de cenários inéditos está esgotado.</p>}
     {feedback}
     {showCreate && <section className="card"><h2>Novo convite</h2><form onSubmit={create}>
-      <label className="field">Identificação do candidato<input name="name" required maxLength={150} placeholder="Nome ou referência interna" /></label>
+      <label className="field">Nome do convite<input name="name" required maxLength={150} placeholder="Ex. vaga de operações" /></label>
       <label className="field">Contexto profissional (opcional)<textarea name="profile" rows={3} maxLength={2000} placeholder="Ex. experiência com operações e logística" /></label>
       <label className="check"><input type="checkbox" name="never" checked={neverExpires} onChange={event => setNeverExpires(event.target.checked)} /> Convite sem expiração</label>
       <label className="field">Validade em horas<input name="hours" type="number" min={1} max={168} defaultValue={48} disabled={neverExpires} required={!neverExpires} /></label>
       <button disabled={busy}>Gerar convite e QR code</button>
     </form></section>}
     {invitation}
+    {!!listing?.links.length && <section className="card sessions">
+      <div className="session-heading"><h2>Links públicos</h2></div>
+      <ul className="session-list">{listing.links.map(link => <li key={link.id}>
+        <button className="session-link" onClick={() => void run(async () => {
+          setInvite(await api('invite?id=' + encodeURIComponent(link.id)));
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        })}>
+          <span><strong>{link.label}</strong><small>{link.expires_at ? 'Expira em ' + date(link.expires_at) : 'Sem expiração'}</small></span>
+          <span>Ver link</span>
+        </button>
+      </li>)}</ul>
+    </section>}
     <section className="card sessions">
       <div className="session-heading"><h2>Sessões</h2><button className="secondary" disabled={busy} onClick={() => void run(list)}>Atualizar lista</button></div>
       <div className="filters" aria-label="Filtrar por situação">
