@@ -188,3 +188,8 @@ button.secondary:hover:not(:disabled), button.secondary[aria-pressed=true] { bac
 .timer { background: #163a38; border-color: #3b806e; }
 .progress [aria-current=step] { background: #173d39; border-color: #65bd9d; }
 .status.active { color: var(--accent); background: #183d38; }
+.voice-presence { display: grid; justify-items: center; gap: .75rem; padding: 2rem 1rem; color: var(--muted); }
+.voice-orb { display: grid; place-items: center; width: 7rem; height: 7rem; border-radius: 50%; font-size: 3rem; color: #c6ffe7; background: radial-gradient(circle at 32% 28%, #4aaf99, #16423e 58%, #112b33); border: 1px solid #56a78d; box-shadow: 0 0 0 1rem #68e6be0c, 0 0 3rem #69e6b72b; }
+.voice-orb.speaking { animation: voice-pulse 1.8s ease-in-out infinite; }
+@keyframes voice-pulse { 50% { transform: scale(1.06); box-shadow: 0 0 0 1.3rem #68e6be12, 0 0 4rem #69e6b755; } }
+@media (prefers-reduced-motion: reduce) { .voice-orb.speaking { animation: none; } }

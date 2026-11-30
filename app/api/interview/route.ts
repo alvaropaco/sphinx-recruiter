@@ -4,16 +4,18 @@ import { transaction } from '../../../lib/db';
 import { begin, claim, currentTurn, guideFor, recordEvent, speech, state, UPLOAD_GRACE_SECONDS } from '../../../lib/interviews';
 import { BROWSER_COOKIE, bodyJson, checkOrigin, cookie, failure, hash, HttpError, json, limitedBody, privateHeaders, token, tokenPattern } from '../../../lib/security';
 import { resolveInvite } from '../../../lib/public-invites';
-import { sentenceCount } from '../../../lib/shared';
+import { INTRO, sentenceCount } from '../../../lib/shared';
 
 export const runtime = 'nodejs';
 const requestSchema = z.object({
   invite: z.string().regex(tokenPattern),
-  action: z.enum(['state', 'claim', 'speech', 'begin', 'draft', 'finish', 'issue']),
+  action: z.enum(['state', 'claim', 'speech', 'begin', 'draft', 'finish', 'issue', 'voice_session', 'voice_transcript']),
   stage: z.number().int().min(1).max(3).optional(),
   email: z.email().max(254).optional(),
   clip: z.enum(['intro', 'meeting', 'question']).optional(),
-  text: z.string().max(600).optional(),
+  text: z.string().max(4000).optional(),
+  segment: z.uuid().optional(),
+  event: z.number().int().min(0).max(2147483647).optional(),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   issue: z.enum(['microfone', 'gravacao', 'conexao', 'reproducao', 'armazenamento']).optional(),
 });
@@ -40,7 +42,7 @@ async function changeTurn(invite: string, browserHash: string, data: RequestData
     if (now >= deadline + UPLOAD_GRACE_SECONDS * 1000) return;
     if (data.text !== undefined && data.revision !== undefined && turn.stage === 2
       && (data.action === 'finish' || now < deadline)) {
-      if (sentenceCount(data.text) > 2) throw new HttpError(422, 'duas_frases');
+      if (data.text.length > 600 || sentenceCount(data.text) > 2) throw new HttpError(422, 'duas_frases');
       await client.query(
         'UPDATE turns SET draft=$3,draft_revision=$4 WHERE interview_id=$1 AND stage=$2 AND draft_revision<$4',
         [interview.id, turn.stage, data.text, data.revision]);
@@ -121,6 +123,43 @@ export async function POST(request: NextRequest) {
     }
     if (!data.stage) throw new HttpError(400, 'dados_invalidos');
     if (data.action === 'begin') return json(await begin(invite, browserHash, data.stage));
+    if (data.action === 'voice_session') {
+      const interview = await guideFor(invite, browserHash);
+      if (interview.status !== 'active' || interview.stage !== data.stage || !interview.browser_hash)
+        throw new HttpError(409, 'etapa_indisponivel');
+      const turn = await currentTurn((await import('../../../lib/db')).db(), interview);
+      if (turn.submitted_at) throw new HttpError(409, 'etapa_indisponivel');
+      const agentId = process.env.ELEVENLABS_AGENT_ID;
+      if (!agentId) throw new HttpError(503, 'servico_voz_indisponivel');
+      const response = await fetch('https://api.elevenlabs.io/v1/convai/conversation/get-signed-url?agent_id=' + encodeURIComponent(agentId), {
+        headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY! }, cache: 'no-store', signal: AbortSignal.timeout(12000),
+      });
+      if (!response.ok) throw new HttpError(503, 'servico_voz_indisponivel');
+      const signed = z.object({ signed_url: z.url() }).parse(await response.json());
+      const introductory = data.stage === 1 ? [INTRO, turn.meeting_script, turn.question].filter(Boolean).join(' ') : turn.question;
+      return json({ signedUrl: signed.signed_url, firstMessage: turn.deadline
+        ? 'Estamos de volta. Continue sua resposta no tempo que resta.'
+        : introductory });
+    }
+    if (data.action === 'voice_transcript') {
+      if (!data.text?.trim() || !data.segment || data.event === undefined || data.stage === 2)
+        throw new HttpError(400, 'dados_invalidos');
+      await transaction(async client => {
+        const interview = await guideFor(invite, browserHash, client, true);
+        if (interview.status !== 'active' || interview.stage !== data.stage) throw new HttpError(409, 'etapa_indisponivel');
+        const turn = await currentTurn(client, interview, true);
+        if (!turn.deadline || turn.submitted_at || Date.now() >= turn.deadline.getTime() + UPLOAD_GRACE_SECONDS * 1000)
+          throw new HttpError(409, 'etapa_indisponivel');
+        const { rows: [budget] } = await client.query(
+          'SELECT count(*)::int AS items,coalesce(sum(length(text)),0)::int AS size FROM live_transcripts WHERE interview_id=$1 AND stage=$2',
+          [interview.id, data.stage]);
+        if (budget.items >= 180 || budget.size + data.text!.length > 24000) throw new HttpError(413, 'dados_grandes');
+        await client.query(
+          `INSERT INTO live_transcripts(interview_id,stage,segment,event_id,text) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT DO NOTHING`, [interview.id, data.stage, data.segment, data.event, data.text!.trim()]);
+      });
+      return json({ ok: true });
+    }
     if (data.action === 'speech' && data.clip) {
       const bytes = await speech(invite, browserHash, data.clip, data.stage);
       return new NextResponse(new Uint8Array(bytes), { headers: { ...privateHeaders, 'Content-Type': 'audio/mpeg' } });

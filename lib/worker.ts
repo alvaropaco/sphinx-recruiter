@@ -38,7 +38,12 @@ async function oralResponse(client: PoolClient, turn: Turn, scenario: Scenario) 
       [...key, segment.segment, segment.at, result]);
   }
   const transcripts = await client.query<{ transcript: string }>(
-    'SELECT transcript FROM audio_transcripts WHERE interview_id=$1 AND stage=$2 ORDER BY segment_time,segment', key);
+    `SELECT transcript FROM (
+       SELECT transcript, segment_time AS at, segment::text AS part FROM audio_transcripts WHERE interview_id=$1 AND stage=$2
+       UNION ALL
+       SELECT text AS transcript, created_at AS at, segment::text || ':' || lpad(event_id::text, 20, '0') AS part
+       FROM live_transcripts WHERE interview_id=$1 AND stage=$2
+     ) entries ORDER BY at, part`, key);
   const response = transcripts.rows.map(row => row.transcript).filter(Boolean).join(' ').slice(0, 24000);
   if (!response) await recordEvent(client, turn.interview_id, turn.stage, 'sem_transcricao');
   return response;
