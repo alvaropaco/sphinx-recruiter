@@ -47,3 +47,11 @@ node --env-file=.env tests/integration.mjs
 ```
 
 O teste decodifica o QR do painel, roda a entrevista em Chromium com viewport móvel e microfone simulado, aguarda um prazo real, testa reservas simultâneas e reinicia o servidor antes de consultar os resultados persistidos. O workflow de verificação executa o mesmo fluxo com um banco descartável.
+
+### Sala de voz
+
+Em produção, configure `ELEVENLABS_AGENT_ID` para habilitar a sala de voz em tempo real. O agente deve exigir autenticação por URL assinada, permitir sobrescrever apenas a primeira mensagem e o texto do prompt e estar configurado com `record_voice=false`. A aplicação obtém a URL assinada no servidor. O áudio flui entre o navegador e a ElevenLabs, enquanto os trechos transcritos são enviados à aplicação e persistidos com identificação de evento para evitar duplicatas.
+
+O servidor inicia o prazo quando a primeira mensagem termina. Na segunda etapa, o candidato lê e escreve no painel. A sala continua disponível para esclarecimentos. O candidato pode dizer “terminei”, “concluí” ou “finalizei” para enviar uma resposta oral. Também pode usar o botão de conclusão. A terceira etapa é gerada a partir de uma resposta anterior. Em caso de reconexão, o prazo já iniciado é preservado.
+
+Quando a sala de voz está habilitada, a transcrição é tratada como dado da entrevista e a gravação de voz no agente deve estar desativada. A configuração de retenção de transcrições no provedor deve seguir a política da organização.
