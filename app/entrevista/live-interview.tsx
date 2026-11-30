@@ -139,7 +139,7 @@ export function LiveInterview() {
           }
         },
         onMessage: ({ role, message, event_id }) => {
-          if (role !== 'user' || turn === 2 || !current.current?.deadline || current.current.stage !== turn) return;
+          if (role !== 'user' || turn === 2 || !/\p{L}/u.test(message) || !current.current?.deadline || current.current.stage !== turn) return;
           queued.current.push({ stage: turn, segment, event: event_id, text: message.slice(0, 4000) });
           saveQueue();
           void drain().catch(() => setError('Reconectando para salvar sua resposta.'));

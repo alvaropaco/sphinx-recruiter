@@ -146,7 +146,7 @@ export async function POST(request: NextRequest) {
         : introductory });
     }
     if (data.action === 'voice_transcript') {
-      if (!data.text?.trim() || !data.segment || data.event === undefined || data.stage === 2)
+      if (!data.text?.trim() || !/\p{L}/u.test(data.text) || !data.segment || data.event === undefined || data.stage === 2)
         throw new HttpError(400, 'dados_invalidos');
       await transaction(async client => {
         const interview = await guideFor(invite, browserHash, client, true);
