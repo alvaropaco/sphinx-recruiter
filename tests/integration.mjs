@@ -290,6 +290,7 @@ try {
   assert.equal(Object.keys(before.evaluation).length, 5);
   assert.equal(before.turns.length, 3);
   assert.ok(before.evaluation.listening.evidence);
+  await adminPage.getByRole('button', { name: 'Atualizar lista' }).click();
   await adminPage.getByRole('button', { name: new RegExp('candidata@example.test') }).click();
   await adminPage.getByRole('heading', { name: 'Avaliação e revisão humana' }).waitFor();
   await adminPage.getByLabel('Sua nota em Decisão de escalonar').selectOption('2');
