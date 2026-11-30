@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { scenarios, rankedScenarios } from '../lib/scenarios.ts';
 import { sentenceCount } from '../lib/shared.ts';
 import { riddles, getRiddle } from '../lib/riddles.ts';
+import { isSlackInstruction } from '../lib/job-validation.ts';
 
 test('enigmas lógicos têm identificadores únicos e gabaritos para revisão', () => {
   assert.ok(riddles.length >= 20);
@@ -32,4 +33,10 @@ test('a resposta em inglês é limitada a duas frases e trata abreviações', ()
   assert.equal(sentenceCount(''), 0);
   assert.equal(sentenceCount('I will check the order. I will reply soon.'), 2);
   assert.equal(sentenceCount('I will check. Please wait. Thanks.'), 3);
+});
+
+test('o exercício escrito não oferece uma resposta pronta ao candidato', () => {
+  assert.equal(isSlackInstruction('Thank you for your patience. We are investigating the delay.'), false);
+  assert.equal(isSlackInstruction('Responda ao cliente: I will check and update you.'), false);
+  assert.equal(isSlackInstruction('Escreva uma resposta ao cliente sobre o prazo em até duas frases.'), true);
 });
