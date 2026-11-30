@@ -16,6 +16,7 @@ const requestSchema = z.object({
   clip: z.enum(['intro', 'meeting', 'question']).optional(),
   text: z.string().max(4000).optional(),
   segment: z.uuid().optional(),
+  role: z.enum(['user', 'agent']).default('user'),
   event: z.number().int().min(0).max(2147483647).optional(),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   issue: z.enum(['microfone', 'gravacao', 'conexao', 'reproducao', 'armazenamento']).optional(),
@@ -146,25 +147,26 @@ export async function POST(request: NextRequest) {
         : introductory });
     }
     if (data.action === 'voice_transcript') {
-      if (!data.text?.trim() || !/\p{L}/u.test(data.text) || !data.segment || data.event === undefined || data.stage === 2)
+      if (!data.text?.trim() || !/\p{L}/u.test(data.text) || !data.segment || data.event === undefined || (data.role === 'user' && data.stage === 2))
         throw new HttpError(400, 'dados_invalidos');
       await transaction(async client => {
         const interview = await guideFor(invite, browserHash, client, true);
         if (interview.status !== 'active' || interview.stage !== data.stage) throw new HttpError(409, 'etapa_indisponivel');
         const turn = await currentTurn(client, interview, true);
-        if (!turn.deadline || turn.submitted_at || Date.now() >= turn.deadline.getTime() + UPLOAD_GRACE_SECONDS * 1000)
+        if (turn.submitted_at ||
+          (data.role === 'user' && (!turn.deadline || Date.now() >= turn.deadline.getTime() + UPLOAD_GRACE_SECONDS * 1000)))
           throw new HttpError(409, 'etapa_indisponivel');
         const prior = await client.query(
-          'SELECT 1 FROM live_transcripts WHERE interview_id=$1 AND stage=$2 AND segment=$3 AND event_id=$4',
-          [interview.id, data.stage, data.segment, data.event]);
+          'SELECT 1 FROM live_transcripts WHERE interview_id=$1 AND stage=$2 AND segment=$3 AND event_id=$4 AND role=$5',
+          [interview.id, data.stage, data.segment, data.event, data.role]);
         if (prior.rowCount) return;
         const { rows: [budget] } = await client.query(
           'SELECT count(*)::int AS items,coalesce(sum(length(text)),0)::int AS size FROM live_transcripts WHERE interview_id=$1 AND stage=$2',
           [interview.id, data.stage]);
         if (budget.items >= 180 || budget.size + data.text!.length > 24000) throw new HttpError(413, 'dados_grandes');
         await client.query(
-          `INSERT INTO live_transcripts(interview_id,stage,segment,event_id,text) VALUES ($1,$2,$3,$4,$5)
-           ON CONFLICT DO NOTHING`, [interview.id, data.stage, data.segment, data.event, data.text!.trim()]);
+          `INSERT INTO live_transcripts(interview_id,stage,segment,event_id,text,role) VALUES ($1,$2,$3,$4,$5,$6)
+           ON CONFLICT DO NOTHING`, [interview.id, data.stage, data.segment, data.event, data.text!.trim(), data.role]);
       });
       return json({ ok: true });
     }

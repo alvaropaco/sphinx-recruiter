@@ -60,15 +60,16 @@ export async function GET(request: NextRequest, context: Context) {
     }
     const id = requireId(request.nextUrl.searchParams.get('id'));
     if (action === 'detail') {
-      const [details, turns, events] = await Promise.all([
+      const [details, turns, events, agentMessages] = await Promise.all([
         db().query(`SELECT id,candidate_name,candidate_email,profile,stage,status,created_at,expires_at,completed_at,evaluation,reviewer_scores,reviewer_notes,
           invite_secret IS NOT NULL AND (expires_at IS NULL OR expires_at>now()) AS can_share FROM interviews WHERE id=$1`, [id]),
         db().query(`SELECT stage,question,messages,meeting_script,opened_at,deadline,submitted_at,completion_reason,
           reference_source,reference_quote,response,draft FROM turns WHERE interview_id=$1 ORDER BY stage`, [id]),
         db().query('SELECT stage,code,attempts,last_seen FROM technical_events WHERE interview_id=$1 ORDER BY last_seen DESC', [id]),
+        db().query("SELECT stage,text FROM live_transcripts WHERE interview_id=$1 AND role='agent' ORDER BY created_at,segment,event_id", [id]),
       ]);
       if (!details.rowCount) throw new HttpError(404, 'sessao_indisponivel');
-      return json({ ...details.rows[0], turns: turns.rows, events: events.rows });
+      return json({ ...details.rows[0], turns: turns.rows, events: events.rows, agent_messages: agentMessages.rows });
     }
     if (action === 'invite') {
       const { rows: [row] } = await db().query(

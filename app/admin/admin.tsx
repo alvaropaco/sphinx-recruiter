@@ -15,6 +15,7 @@ type InterviewDetail = {
   created_at: string; expires_at: string | null; reviewer_scores: Scores; reviewer_notes: string;
   evaluation: Record<string, { score: number; evidence: string; rationale: string }> | null;
   events: { stage: number; code: string; attempts: number; last_seen: string }[];
+  agent_messages: { stage: number; text: string }[];
   turns: {
     stage: number; question: string; response: string | null; draft: string; messages: string[] | null;
     meeting_script: string | null; reference_source: string | null; reference_quote: string | null;
@@ -204,6 +205,7 @@ export function Admin() {
         <div className="comparison">
           <div><h3>Pergunta exibida</h3><p>{turn.question}</p>
             {turn.meeting_script && <details><summary>Trecho da reunião</summary><p lang="en">{turn.meeting_script}</p></details>}
+            {detail.agent_messages.some(message => message.stage === turn.stage) && <details><summary>Falas da entrevistadora</summary>{detail.agent_messages.filter(message => message.stage === turn.stage).map((message, index) => <p key={index}>{message.text}</p>)}</details>}
             {turn.messages && <details><summary>Mensagens do Slack</summary>{turn.messages.map(item => <p key={item} lang="en">{item}</p>)}</details>}
             {turn.reference_source && <p className="small muted">Referência: {turn.reference_source === 'fact' ? 'fato do caso' : turn.reference_source === 'meeting' ? 'resposta da reunião' : 'resposta do Slack'}</p>}
           </div>

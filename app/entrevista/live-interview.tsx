@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Conversation, type VoiceConversation } from '@elevenlabs/client';
 import { sentenceCount, STAGES, type CandidateState } from '../../lib/shared';
 
-type SavedMessage = { stage: number; segment: string; event: number; text: string };
+type SavedMessage = { stage: number; segment: string; event: number; text: string; role: 'user' | 'agent' };
 
 export function LiveInterview() {
   const [key, setKey] = useState('');
@@ -143,11 +143,12 @@ export function LiveInterview() {
           }
         },
         onMessage: ({ role, message, event_id }) => {
-          if (role !== 'user' || turn === 2 || !/\p{L}/u.test(message) || !current.current?.deadline || current.current.stage !== turn) return;
-          queued.current.push({ stage: turn, segment, event: event_id, text: message.slice(0, 4000) });
+          if (!/\p{L}/u.test(message) || current.current?.stage !== turn) return;
+          if (role === 'user' && (turn === 2 || !current.current.deadline)) return;
+          queued.current.push({ stage: turn, segment, event: event_id, text: message.slice(0, 4000), role });
           saveQueue();
           void drain().catch(() => setError('Reconectando para salvar sua resposta.'));
-          if (/(?:^|[.!?]\s+)(?:(?:eu|j[aá])\s+)?(?:terminei|conclu[ií]|finalizei)(?:\s+(?:minha resposta|a resposta))?[.!\s]*$/i.test(message)) {
+          if (role === 'user' && /(?:^|[.!?]\s+)(?:(?:eu|j[aá])\s+)?(?:terminei|conclu[ií]|finalizei)(?:\s+(?:minha resposta|a resposta))?[.!\s]*$/i.test(message)) {
             window.setTimeout(() => void finish(), 700);
           }
         },

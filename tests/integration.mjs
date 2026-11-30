@@ -162,11 +162,13 @@ try {
   const voice = await candidate(sharedA, sharedToken, 'voice_session', { stage: 1 });
   assert.equal(voice.signedUrl, 'wss://example.test/voice');
   assert.ok(voice.firstMessage.includes((await row(startedA.id, 1)).meeting_script));
+  const segment = randomUUID();
+  await candidate(sharedA, sharedToken, 'voice_transcript', { stage: 1, segment, event: 1, role: 'agent', text: 'Qual seria sua decisão?' });
   const begun = await candidate(sharedA, sharedToken, 'begin', { stage: 1 });
-  const event = { stage: 1, segment: randomUUID(), event: 1, text: 'Vou avisar a liderança sobre o caso.' };
+  const event = { stage: 1, segment, event: 1, text: 'Vou avisar a liderança sobre o caso.' };
   await candidate(sharedA, sharedToken, 'voice_transcript', event);
   await candidate(sharedA, sharedToken, 'voice_transcript', event);
-  assert.equal((await pool.query('SELECT count(*) FROM live_transcripts WHERE interview_id=$1', [startedA.id])).rows[0].count, '1');
+  assert.equal((await pool.query("SELECT count(*) FROM live_transcripts WHERE interview_id=$1 AND role='user'", [startedA.id])).rows[0].count, '1');
   assert.equal((await candidate(sharedA, sharedToken, 'begin', { stage: 1 })).deadline, begun.deadline);
   assert.equal((await (await admin.request.get(APP_URL + '/api/admin/invite?id=' + shared.id)).json()).link, shared.link);
   await sharedA.close();
