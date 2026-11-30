@@ -2,6 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scenarios, rankedScenarios } from '../lib/scenarios.ts';
 import { sentenceCount } from '../lib/shared.ts';
+import { riddles, getRiddle } from '../lib/riddles.ts';
+
+test('enigmas lógicos têm identificadores únicos e gabaritos para revisão', () => {
+  assert.ok(riddles.length >= 20);
+  assert.equal(new Set(riddles.map(item => item.id)).size, riddles.length);
+  assert.equal(new Set(riddles.map(item => item.question)).size, riddles.length);
+  assert.ok(riddles.every(item => item.question.length > 20 && item.answer.length > 3));
+  assert.match(getRiddle(77).answer, /[Dd]ez/);
+  assert.match(getRiddle(78).answer, /[Ss]exta/);
+});
 
 test('o banco tem fatos, responsáveis e condições distintas', () => {
   assert.ok(scenarios.length >= 10);

@@ -1,6 +1,6 @@
 # 0xAI Career vetting system
 
-Entrevista individual para trabalho de operações, comunicação em inglês e uso de IA. O painel privado em `/admin` cria convites e reúne as respostas, a avaliação sugerida e a revisão humana.
+Entrevista individual adaptada à descrição da vaga. O painel privado em `/admin` cria convites públicos e reúne as respostas, as gravações, a avaliação sugerida e a revisão humana.
 
 ## Executar localmente
 
@@ -22,16 +22,16 @@ Para desenvolvimento sem o contêiner web, use Node.js 24 e um PostgreSQL 17 loc
 3. Mapeie somente o serviço `web` para `https://career.0x-ai.com:3017` em **Domains**. O sufixo é a porta interna do serviço. A URL externa usa a porta HTTPS padrão. O serviço `db` fica na rede interna `data`, com volume persistente `interview_data`. [Docker Compose no Coolify](https://coolify.io/docs/docs/applications/builds/docker-compose)
 4. Em **Environment Variables**, defina `APP_URL=https://career.0x-ai.com`, `PROVIDER_MODE=live`, as três credenciais locais descritas acima e `OPENAI_API_KEY`, `ELEVENLABS_API_KEY` e `ELEVENLABS_VOICE_ID`. Use a configuração de variáveis de execução do Coolify. O Compose constrói a URL interna do banco. Os modelos e a voz separada da reunião podem ser configurados com as variáveis em `.env.example`.
 5. Faça o deploy. O contêiner web aplica as migrações antes de iniciar. Confirme que [o health check](https://career.0x-ai.com/api/health) retorna HTTP 200, que a URL redireciona de HTTP para HTTPS e que o painel pede login.
-6. Crie um convite fictício no painel. Abra o QR em um celular, permita o microfone e complete as três etapas com voz real. Confira as transcrições, a referência da terceira pergunta à resposta anterior e os trechos de evidência no painel.
+6. Crie um convite fictício com descrição da vaga no painel. Abra o QR em um celular, permita o microfone e complete as cinco etapas com voz real. Confira as transcrições, a referência da terceira pergunta, o enigma lógico e os trechos de evidência no painel.
 
 As chamadas usam o endpoint Responses com Structured Outputs da OpenAI e os endpoints de síntese e transcrição da ElevenLabs. `ELEVENLABS_ZERO_RETENTION=true` solicita zero retenção em contas cujos planos permitem essa configuração. O descarte no banco da aplicação é independente da retenção do provedor. [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs) · [ElevenLabs TTS](https://elevenlabs.io/docs/api-reference/text-to-speech/convert) · [ElevenLabs STT](https://elevenlabs.io/docs/api-reference/speech-to-text/convert)
 
 ## Comportamento operacional
 
 - Cada convite pode ter validade definida ou não expirar e se vincula ao navegador no primeiro início. O candidato informa seu e-mail para contato. O fragmento da URL guarda o token e o servidor armazena seu hash. O valor recuperável para compartilhar fica criptografado até a sessão começar. Preservar o cookie e a URL permite retomar no mesmo navegador.
-- O banco tem dez cenários iniciais. O perfil profissional influencia a ordem de seleção. Cada cenário tem fatos e uma decisão central fixos. A aplicação serializa a reserva no PostgreSQL, aplica chaves únicas e compara trigramas para rejeitar redações muito parecidas. A autoria dos fatos fica no banco de cenários. O modelo pode reescrever as instruções e selecionar um trecho literal da resposta como referência para a terceira pergunta.
+- Novos convites exigem uma descrição de vaga. A IA prepara um caso e perguntas relacionadas à vaga; a quinta etapa seleciona um enigma lógico inédito da lista fornecida. A reserva é serializada no PostgreSQL e os textos e fatos são comparados para evitar repetições. Se a geração falhar, o candidato pode tentar novamente; se os enigmas acabarem, o painel informa o esgotamento. Entrevistas e convites antigos sem descrição preservam o fluxo anterior de três etapas e o banco anterior de dez cenários.
 - O prazo é de 90 segundos a partir do fim da sequência de áudio. O cliente para a captura no prazo e usa até 25 segundos adicionais para entregar dados já capturados durante uma interrupção de conexão. O servidor conclui a etapa com os dados recebidos quando termina essa janela. A retomada e o replay preservam o prazo original.
-- O navegador envia blocos de áudio durante a etapa e mantém os blocos pendentes em IndexedDB quando disponível. A ElevenLabs recebe a gravação por turno após o envio ou o vencimento. O banco descarta cada trecho bruto depois que seu texto é gravado. Falhas de processamento são tentadas novamente. O painel permite reprocessar uma sessão que esgotou as tentativas automáticas.
+- O navegador envia blocos de áudio durante a etapa e mantém os blocos pendentes em IndexedDB quando disponível. Nas salas ao vivo, o áudio das respostas orais é preservado no banco para reprodução privada e transcrição; a ElevenLabs processa a voz. Falhas de processamento são tentadas novamente. O painel permite reprocessar uma sessão que esgotou as tentativas automáticas.
 - Mantenha `SESSION_SECRET` estável entre deploys para preservar os links de convites pendentes e as sessões administrativas existentes. Faça backup do volume do Postgres antes de alterações de infraestrutura.
 
 ## Testes

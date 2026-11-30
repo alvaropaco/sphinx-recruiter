@@ -215,7 +215,7 @@ try {
   const page = await visitor.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(scanned);
+  await page.goto(created.link);
   await page.getByRole('heading', { name: 'Antes de começar' }).waitFor();
   created.id = (await pool.query('SELECT id FROM interviews WHERE public_invite_id=$1', [created.id])).rows[0].id;
   await page.getByRole('button', { name: 'Ativar microfone' }).click();
@@ -248,7 +248,7 @@ try {
   assert.equal((await row(created.id, 1)).deadline, null);
   await page.evaluate(() => { delete navigator.onLine; });
   console.log('✓ Falha no serviço de voz, reconexão e sinal offline incorreto mantêm o prazo intacto.');
-  const token = new URL(scanned).hash.slice(1);
+  const token = new URL(created.link).hash.slice(1);
   assert.equal((await post(outsider, '/api/interview', { action: 'state', invite: token })).status(), 200);
   const assigned = (await pool.query('SELECT id,scenario_signature FROM interviews WHERE id = ANY($1::uuid[])', [[created.id, second.id]])).rows;
   assert.equal(new Set(assigned.map(item => item.scenario_signature)).size, 2);

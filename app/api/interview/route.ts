@@ -146,6 +146,7 @@ export async function POST(request: NextRequest) {
       const scenario = interviewScenario(interview);
       const context = {
         stage: data.stage,
+        jobDescription: interview.flow_version === 2 ? interview.job_description : undefined,
         meeting: scenario.meeting,
         slack: data.stage >= 2 ? scenario.messages : undefined,
         change: data.stage >= 3 ? scenario.change : undefined,

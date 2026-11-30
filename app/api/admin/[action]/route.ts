@@ -105,7 +105,7 @@ export async function GET(request: NextRequest, context: Context) {
 const createSchema = z.object({
   name: z.string().trim().min(1).max(150),
   profile: z.string().trim().max(2000).default(''),
-  jobDescription: z.string().trim().max(8000).default(''),
+  jobDescription: z.union([z.literal(''), z.string().trim().min(30).max(8000)]).default(''),
   hours: z.number().int().min(1).max(168).nullable().default(48),
 });
 
