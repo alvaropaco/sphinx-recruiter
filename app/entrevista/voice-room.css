@@ -4,17 +4,6 @@
 .voice-room * { box-sizing:border-box; }
 .voice-sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
 .voice-orb-space { display:flex; flex:1; min-height:300px; align-items:center; justify-content:center; padding:3.5rem 1.25rem 0; }
-.candidate-orb { --voice-level:0; position:relative; display:grid; width:min(76vw,430px); height:min(76vw,430px); flex-shrink:0; place-items:center; }
-.orb-ring,.voice-aura,.voice-shell,.orb-core,.orb-shine { position:absolute; border-radius:50%; }
-.orb-ring-outer { inset:2%; border:1px solid #ffffff09; }
-.orb-ring-inner { inset:9%; border:1px solid #ffffff0c; }
-.voice-aura { inset:12%; background:radial-gradient(circle,#ffffff12,transparent 70%); transform:scale(calc(1 + var(--voice-level) * .55)); opacity:calc(.35 + var(--voice-level) * .65); will-change:transform,opacity; }
-.voice-shell { inset:18%; transform:scale(calc(1 + var(--voice-level) * .3)); will-change:transform; }
-.silver-orb { position:relative; width:100%; height:100%; overflow:hidden; border-radius:50%; background:#292929; box-shadow:0 0 90px #ffffff0b,0 0 25px #ffffff09,inset 0 0 26px #ffffff30; }
-.orb-core { inset:0; background:radial-gradient(ellipse at 62% 15%,#fffffff0 0%,#ddddddaa 13%,transparent 44%),radial-gradient(ellipse at 18% 65%,#e4e4e488,transparent 42%),radial-gradient(ellipse at 75% 85%,#96969666,transparent 36%),linear-gradient(145deg,#a9a9a9,#181818 53%,#555555); filter:contrast(1.2); }
-.orb-lines { position:absolute; inset:0; width:100%; height:100%; animation:room-orb-turn 65s linear infinite; opacity:.8; }
-.orb-shine { inset:0; background:radial-gradient(ellipse at 32% 32%,transparent 35%,#00000055 75%),repeating-radial-gradient(ellipse at 35% 35%,transparent 0px,transparent 2px,#ffffff18 3px,transparent 4px); box-shadow:inset -12px -14px 28px #000000a0,inset 5px 3px 15px #ffffff70; }
-@keyframes room-orb-turn { to { transform:rotate(360deg); } }
 .voice-panel-wrap { position:relative; z-index:1; width:100%; max-width:580px; margin-inline:auto; padding:1.25rem 2rem max(3rem,env(safe-area-inset-bottom)); }
 .voice-panel { border:1px solid #ffffff1a; border-radius:1rem; background:#131313; padding:1.75rem; box-shadow:0 25px 50px #0003; }
 .voice-panel h2 { font-family:'Instrument Serif',Georgia,serif; font-size:32px; font-weight:400; line-height:1.2; letter-spacing:-.5px; margin:0 0 .75rem; }
@@ -47,4 +36,10 @@
 .voice-slack strong { color:#e8e8e4; font-size:.8rem; }
 .voice-room .voice-help { margin-top:.7rem; font-size:.8rem; }
 @media (max-width:640px) { .voice-orb-space { padding-top:2.5rem; } .voice-panel-wrap { padding:1.25rem 1.25rem max(1.75rem,env(safe-area-inset-bottom)); } .voice-panel { padding:1.5rem; } .voice-actions { flex-direction:column; } }
-@media (prefers-reduced-motion:reduce) { .voice-shell,.voice-aura { transform:none; will-change:auto; } .orb-lines { animation:none; } }
+
+/* A point-cloud sphinx replaces the previous reactive sphere. */
+.sphinx-avatar { position:relative; display:grid; width:min(82vw,470px); aspect-ratio:1; flex-shrink:0; place-items:center; }
+.sphinx-aura { position:absolute; inset:13%; border-radius:50%; background:radial-gradient(circle,#d4d1c715 0%,#ffffff05 38%,transparent 72%); filter:blur(14px); }
+.sphinx-canvas { position:absolute; inset:0; }
+.sphinx-canvas canvas { display:block; width:100%; height:100%; }
+.sphinx-fallback { position:absolute; width:70%; height:70%; color:#c8c7c0; }
