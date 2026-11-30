@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { VoiceConversation } from '@elevenlabs/client';
 import { sphinxMotion, type MouthCue } from '../../lib/sphinx-motion';
+import './sphinx-avatar.css';
 
-// The visual is decorative; the adjacent status text conveys who is speaking.
-export function SphinxAvatar({ conversation, speaking, mouth }: {
-  conversation?: RefObject<VoiceConversation | null>; speaking: boolean; mouth?: RefObject<MouthCue[]>;
+export function SphinxAvatar({ conversation, speaking = false, mouth, portrait = false }: {
+  conversation?: RefObject<VoiceConversation | null>; speaking?: boolean; mouth?: RefObject<MouthCue[]>; portrait?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const live = useRef({ conversation, speaking, mouth });
@@ -32,6 +32,7 @@ export function SphinxAvatar({ conversation, speaking, mouth }: {
         const camera = new THREE.OrthographicCamera(-1.7, 1.7, 1.7, -1.7, .1, 20);
         camera.position.set(0, 0, 6);
         const sphinx = createSphinx();
+        sphinx.atmosphere.visible = !portrait;
         scene.add(sphinx.atmosphere, sphinx.root);
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
         let visible = true;
@@ -42,17 +43,19 @@ export function SphinxAvatar({ conversation, speaking, mouth }: {
         let clock = 0;
         let blinkAt = 1800;
         let blinkStart = -1000;
+        let pointerX = 0;
+        let pointerY = 0;
         const resize = () => {
           const width = Math.max(1, host.clientWidth);
           const height = Math.max(1, host.clientHeight);
           const aspect = width / height;
-          const halfHeight = Math.max(1.25, .73 / aspect);
+          const halfHeight = portrait ? Math.max(1.58, 1.23 / aspect) : Math.max(1.25, .73 / aspect);
           camera.top = halfHeight;
           camera.bottom = -halfHeight;
           camera.left = -halfHeight * aspect;
           camera.right = halfHeight * aspect;
           camera.updateProjectionMatrix();
-          sphinx.root.position.y = .37;
+          sphinx.root.position.y = portrait ? -.095 : .37;
           renderer.setSize(width, height, false);
           sphinx.material.uniforms.pointSize.value = (width < 600 ? 1.28 : 1.72) * renderer.getPixelRatio();
         };
@@ -60,6 +63,15 @@ export function SphinxAvatar({ conversation, speaking, mouth }: {
         resizeObserver.observe(host);
         const visibilityObserver = new IntersectionObserver(entries => { visible = entries[0]?.isIntersecting ?? true; });
         visibilityObserver.observe(host);
+        const followPointer = (event: PointerEvent) => {
+          pointerX = 2 * event.clientX / host.clientWidth - 1;
+          pointerY = 2 * event.clientY / host.clientHeight - 1;
+        };
+        const centerGaze = () => { pointerX = 0; pointerY = 0; };
+        if (portrait) {
+          host.addEventListener('pointermove', followPointer);
+          host.addEventListener('pointerleave', centerGaze);
+        }
         const lost = (event: Event) => { event.preventDefault(); if (!disposed) setFallback(true); };
         renderer.domElement.addEventListener('webglcontextlost', lost);
         resize();
@@ -85,15 +97,22 @@ export function SphinxAvatar({ conversation, speaking, mouth }: {
             blinkAt = clock + 3100 + Math.random() * 2800;
           }
           const blink = reduced.matches ? 0 : Math.sin(Math.PI * Math.min(1, (clock - blinkStart) / 190)) ** 2;
-          const gaze = reduced.matches ? 0 : Math.sin(clock * .0013) * .024;
+          const gaze = reduced.matches ? 0 : portrait ? pointerX * .022 : Math.sin(clock * .0013) * .024;
           for (const eye of sphinx.eyes) {
             eye.lid.scale.y = 1 - .94 * blink;
-            eye.pupil.position.x = gaze;
+            eye.pupil.position.x = portrait ? THREE.MathUtils.lerp(eye.pupil.position.x, gaze, .14) : gaze;
           }
-          sphinx.root.rotation.y = reduced.matches ? 0 : Math.sin(clock * .00059) * (.10 + .04 * level);
-          sphinx.root.rotation.x = reduced.matches ? 0 : Math.sin(clock * .00093) * .034 - .032 * level;
-          sphinx.atmosphere.rotation.z = reduced.matches ? 0 : Math.sin(clock * .00020) * .13;
-          sphinx.atmosphere.position.x = reduced.matches ? 0 : Math.sin(clock * .00035) * .16;
+          if (portrait) {
+            const yaw = reduced.matches ? 0 : pointerX * .12;
+            const pitch = reduced.matches ? 0 : pointerY * .07;
+            sphinx.root.rotation.y = THREE.MathUtils.lerp(sphinx.root.rotation.y, yaw, .10);
+            sphinx.root.rotation.x = THREE.MathUtils.lerp(sphinx.root.rotation.x, pitch, .10);
+          } else {
+            sphinx.root.rotation.y = reduced.matches ? 0 : Math.sin(clock * .00059) * (.10 + .04 * level);
+            sphinx.root.rotation.x = reduced.matches ? 0 : Math.sin(clock * .00093) * .034 - .032 * level;
+            sphinx.atmosphere.rotation.z = reduced.matches ? 0 : Math.sin(clock * .00020) * .13;
+            sphinx.atmosphere.position.x = reduced.matches ? 0 : Math.sin(clock * .00035) * .16;
+          }
           renderer.render(scene, camera);
         };
         frame = requestAnimationFrame(animate);
@@ -101,6 +120,10 @@ export function SphinxAvatar({ conversation, speaking, mouth }: {
           cancelAnimationFrame(frame);
           resizeObserver.disconnect();
           visibilityObserver.disconnect();
+          if (portrait) {
+            host.removeEventListener('pointermove', followPointer);
+            host.removeEventListener('pointerleave', centerGaze);
+          }
           renderer.domElement.removeEventListener('webglcontextlost', lost);
           scene.traverse(object => {
             if (object instanceof THREE.Points || object instanceof THREE.Mesh) object.geometry.dispose();
@@ -115,9 +138,9 @@ export function SphinxAvatar({ conversation, speaking, mouth }: {
       }
     })();
     return () => { disposed = true; cleanup?.(); };
-  }, []);
+  }, [portrait]);
 
-  return <div className="sphinx-avatar" aria-hidden="true">
+  return <div className={portrait ? 'sphinx-avatar sphinx-avatar-portrait' : 'sphinx-avatar'} aria-hidden="true">
     <div className="sphinx-aura" />
     <div className="sphinx-canvas" ref={container} />
     {fallback && <svg className="sphinx-fallback" viewBox="0 0 240 240" fill="none">

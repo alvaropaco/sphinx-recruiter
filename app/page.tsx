@@ -1,15 +1,7 @@
-import Link from 'next/link';
-import { Header, Mark } from './brand';
+import { SphinxAvatar } from './entrevista/sphinx-avatar';
 
 export default function Home() {
-  return <>
-    <Header tail={<Link className="quiet-link" href="/admin">Painel privado</Link>} />
-    <main className="frame narrow home">
-      <section className="card hero">
-        <Mark />
-        <h1>0xAI Career vetting system</h1>
-        <p>Abra o link ou leia o QR code do seu convite para acessar a entrevista.</p>
-      </section>
-    </main>
-  </>;
+  return <main className="sphinx-home" aria-label="Esfinge 3D">
+    <SphinxAvatar portrait />
+  </main>;
 }

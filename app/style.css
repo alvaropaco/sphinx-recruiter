@@ -35,7 +35,8 @@ h3 { font-size: 1.05rem; }
 .brand { display: inline-flex; gap: .7rem; align-items: center; font-weight: 710; color: var(--text); text-decoration: none; }
 .mark { color: var(--accent); flex: 0 0 auto; }
 .header-hint, .quiet-link { font-size: .9rem; color: var(--muted); }
-.home, .journey { padding: clamp(1.5rem, 5vw, 3.5rem) 0 3rem; }
+.sphinx-home { position: fixed; inset: 0; overflow: hidden; background: #090909; }
+.journey { padding: clamp(1.5rem, 5vw, 3.5rem) 0 3rem; }
 .dashboard { max-width: 67rem; padding-block: 1.5rem 4rem; display: grid; gap: 1rem; }
 .card {
   min-width: 0;
