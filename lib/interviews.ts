@@ -1,10 +1,13 @@
 import type { PoolClient } from 'pg';
+import { randomInt } from 'node:crypto';
 import { configuration } from './config';
 import { db, transaction } from './db';
 import { generateQuestions, ProviderError, synthesize } from './providers';
+import { generateJobScenario } from './job-providers';
+import { riddles } from './riddles';
 import { getScenario, rankedScenarios, scenarios, type Scenario } from './scenarios';
 import { hash, HttpError } from './security';
-import { INTRO, TURN_SECONDS, type CandidateState } from './shared';
+import { INTRO, JOB_INTRO, TURN_SECONDS, type CandidateState } from './shared';
 import type { Interview, Turn } from './rows';
 
 export const UPLOAD_GRACE_SECONDS = 25;
@@ -68,18 +71,29 @@ export async function remainingScenarios() {
   return scenarios.filter(scenario => !taken.has(scenarioSignature(scenario))).length;
 }
 
+export function interviewScenario(interview: Interview) {
+  if (interview.flow_version === 2 && interview.scenario_data) return interview.scenario_data;
+  return getScenario(interview.scenario_id);
+}
+
+export async function remainingRiddles(client: PoolClient | ReturnType<typeof db> = db()) {
+  const { rows } = await client.query<{ riddle_id: number }>('SELECT riddle_id FROM interviews WHERE riddle_id IS NOT NULL');
+  const used = new Set(rows.map(row => row.riddle_id));
+  return riddles.filter(riddle => !used.has(riddle.id)).length;
+}
+
 export async function state(inviteHash: string, browserHash: string): Promise<CandidateState> {
   const snapshot = { mock: configuration().mock, now: Date.now() };
   const interview = await guideFor(inviteHash, browserHash);
   if (interview.status === 'pending') {
     if (interview.expires_at && interview.expires_at.getTime() <= snapshot.now) return { ...snapshot, status: 'expired' };
-    const remaining = await remainingScenarios();
-    return { ...snapshot, status: remaining ? 'pending' : 'empty' };
+    const remaining = interview.flow_version === 2 ? await remainingRiddles() : await remainingScenarios();
+    return { ...snapshot, status: remaining ? 'pending' : 'empty', totalStages: interview.flow_version === 2 ? 5 : 3 };
   }
   if (interview.status !== 'active') return { ...snapshot, id: interview.id, status: interview.status };
   const turn = await currentTurn(db(), interview);
   return {
-    ...snapshot, id: interview.id, status: 'active', stage: interview.stage,
+    ...snapshot, id: interview.id, status: 'active', stage: interview.stage, totalStages: interview.flow_version === 2 ? 5 : 3,
     question: turn.question, messages: turn.messages || undefined,
     deadline: turn.deadline?.getTime(), processing: !!turn.submitted_at,
     draft: turn.draft, revision: Number(turn.draft_revision),
@@ -89,6 +103,7 @@ export async function state(inviteHash: string, browserHash: string): Promise<Ca
 export async function claim(inviteHash: string, browserHash: string, email: string) {
   const interview = await guideFor(inviteHash, browserHash);
   if (interview.status !== 'pending' || (interview.expires_at && interview.expires_at.getTime() <= Date.now())) return state(inviteHash, browserHash);
+  if (interview.flow_version === 2) return claimJob(interview, inviteHash, browserHash, email);
   const ranked = rankedScenarios(interview.profile);
   const taken = await takenScenarios(db());
   const suggested = ranked.find(scenario => !taken.has(scenarioSignature(scenario)));
@@ -136,6 +151,56 @@ export async function claim(inviteHash: string, browserHash: string, email: stri
   return next.status === 'pending' ? { ...next, status: 'empty' } : next;
 }
 
+async function claimJob(interview: Interview, inviteHash: string, browserHash: string, email: string) {
+  if (!await remainingRiddles()) return { ...(await state(inviteHash, browserHash)), status: 'empty' as const };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let proposal;
+    try { proposal = await generateJobScenario(interview.job_description, interview.candidate_name); }
+    catch { continue; }
+    const { scenario, roleQuestion } = proposal;
+    const accepted = await transaction(async client => {
+      const fresh = await guideFor(inviteHash, browserHash, client, true);
+      if (fresh.status !== 'pending' || (fresh.expires_at && fresh.expires_at.getTime() <= Date.now())) return true;
+      await client.query('SELECT pg_advisory_xact_lock($1)', [availabilityLock]);
+      const signature = scenarioSignature(scenario);
+      if ((await takenScenarios(client)).has(signature)) return false;
+      const { rows: [similarFacts] } = await client.query(
+        `SELECT EXISTS(SELECT 1 FROM interviews WHERE scenario_data IS NOT NULL
+          AND similarity(normalize_question(scenario_data->'facts'->>0 || ' ' || scenario_data->'facts'->>1 || ' ' || scenario_data->'facts'->>2 || ' ' || scenario_data->'facts'->>3), normalize_question($1)) >= 0.70) AS conflict`,
+        [scenario.facts.join(' ')]);
+      if (similarFacts.conflict) return false;
+      for (const question of [scenario.opening, scenario.slack, roleQuestion]) {
+        if (!await isNewQuestion(client, question)) return false;
+      }
+      const { rows: [pair] } = await client.query(`SELECT EXISTS(SELECT 1 FROM unnest($1::text[]) WITH ORDINALITY a(question,n)
+        JOIN unnest($1::text[]) WITH ORDINALITY b(question,n) ON a.n<b.n
+        WHERE similarity(normalize_question(a.question),normalize_question(b.question)) >= 0.64) AS conflict`,
+        [[scenario.opening, scenario.slack, roleQuestion]]);
+      if (pair.conflict) return false;
+      const { rows } = await client.query<{ riddle_id: number }>('SELECT riddle_id FROM interviews WHERE riddle_id IS NOT NULL');
+      const used = new Set(rows.map(row => row.riddle_id));
+      const available = riddles.filter(item => !used.has(item.id));
+      let riddle;
+      while (available.length && !riddle) {
+        const [candidate] = available.splice(randomInt(available.length), 1);
+        if (await isNewQuestion(client, candidate.question)) riddle = candidate;
+      }
+      if (!riddle) return false;
+      await client.query(`UPDATE interviews SET browser_hash=$2,claimed_at=now(),scenario_id=$3,scenario_signature=$4,
+        status='active',invite_secret=NULL,candidate_email=$5,candidate_name=CASE WHEN public_invite_id IS NULL THEN candidate_name ELSE $5 END,
+        scenario_data=$6,role_question=$7,riddle_id=$8 WHERE id=$1`,
+        [fresh.id, browserHash, scenario.id, signature, email, JSON.stringify(scenario), roleQuestion, riddle.id]);
+      await client.query(`INSERT INTO turns(interview_id,stage,question,meeting_script,messages)
+        VALUES ($1,1,$2,$3,NULL),($1,2,$4,NULL,$5),($1,4,$6,NULL,NULL),($1,5,$7,NULL,NULL)`,
+        [fresh.id, scenario.opening, scenario.meeting, scenario.slack, JSON.stringify(scenario.messages), roleQuestion, riddle.question]);
+      return true;
+    });
+    if (accepted) return state(inviteHash, browserHash);
+    if (!await remainingRiddles()) return { ...(await state(inviteHash, browserHash)), status: 'empty' as const };
+  }
+  throw new HttpError(503, 'geracao_vaga');
+}
+
 export async function speech(inviteHash: string, browserHash: string, clip: string, stage: number) {
   const interview = await guideFor(inviteHash, browserHash);
   if (interview.status !== 'active' || (clip !== 'intro' && interview.stage !== stage)) {
@@ -143,10 +208,10 @@ export async function speech(inviteHash: string, browserHash: string, clip: stri
   }
   const turn = await currentTurn(db(), interview);
   const meeting = clip === 'meeting';
-  const script = meeting ? turn.meeting_script : clip === 'intro' ? INTRO : turn.question;
+  const script = meeting ? turn.meeting_script : clip === 'intro' ? (interview.flow_version === 2 ? JOB_INTRO : INTRO) : turn.question;
   if (!script || (clip === 'intro' && stage !== 1)) throw new HttpError(404, 'audio_indisponivel');
   const config = configuration();
-  const meetingId = meeting ? getScenario(interview.scenario_id).id : undefined;
+  const meetingId = meeting && interview.flow_version === 1 ? getScenario(interview.scenario_id).id : undefined;
   const isPrivateQuote = stage === 3 && clip === 'question';
   const key = hash(JSON.stringify([clip, script, meetingId, config.ttsModel, config.voice, config.meetingVoice, config.mock]));
   if (!isPrivateQuote) {

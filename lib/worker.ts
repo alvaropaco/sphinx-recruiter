@@ -1,8 +1,10 @@
 import type { PoolClient } from 'pg';
 import { db, transaction } from './db';
-import { availabilityLock, isNewQuestion, recordEvent, UPLOAD_GRACE_SECONDS } from './interviews';
+import { availabilityLock, interviewScenario, isNewQuestion, recordEvent, UPLOAD_GRACE_SECONDS } from './interviews';
+import { evaluateJob } from './job-providers';
+import { getRiddle } from './riddles';
 import { evaluate, findDecision, generateAnchor, ProviderError, transcribe } from './providers';
-import { getScenario, type Scenario } from './scenarios';
+import type { Scenario } from './scenarios';
 import type { Interview, Turn } from './rows';
 
 export function wave(bytes: Buffer, sampleRate: number) {
@@ -102,7 +104,7 @@ async function processInterview(client: PoolClient, id: string) {
     'SELECT * FROM turns WHERE interview_id=$1 ORDER BY stage', [id]);
   const turn = turns.find(item => item.stage === interview.stage);
   if (!turn?.submitted_at || turn.processed_at) return;
-  const scenario = getScenario(interview.scenario_id);
+  const scenario = interviewScenario(interview);
   try {
     if (turn.response === null) {
       turn.response = turn.stage === 2 ? turn.draft : await oralResponse(client, turn, scenario);
@@ -112,8 +114,11 @@ async function processInterview(client: PoolClient, id: string) {
       await followup(interview, scenario, turns);
       return;
     }
-    const evaluation = turn.stage === 3
-      ? await evaluate(turns.map(item => item.response || ''), scenario, turns.map(item => item.question))
+    const finalStage = interview.flow_version === 2 ? 5 : 3;
+    const evaluation = turn.stage === finalStage
+      ? interview.flow_version === 2
+        ? await evaluateJob(turns.map(item => item.response || ''), scenario, turns.map(item => item.question), interview.job_description, getRiddle(interview.riddle_id)?.answer || '')
+        : await evaluate(turns.map(item => item.response || ''), scenario, turns.map(item => item.question))
       : null;
     await transaction(async update => {
       await update.query('UPDATE turns SET processed_at=now() WHERE interview_id=$1 AND stage=$2', [id, turn.stage]);
@@ -122,7 +127,7 @@ async function processInterview(client: PoolClient, id: string) {
           "UPDATE interviews SET status='completed',evaluation=$2,completed_at=now(),job_failures=0 WHERE id=$1",
           [id, JSON.stringify(evaluation)]);
       } else {
-        await update.query('UPDATE interviews SET stage=2,job_failures=0,next_attempt=now() WHERE id=$1', [id]);
+        await update.query('UPDATE interviews SET stage=$2,job_failures=0,next_attempt=now() WHERE id=$1', [id, turn.stage + 1]);
       }
     });
   } catch (error) {

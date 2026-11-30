@@ -1,7 +1,13 @@
 export type Interview = {
   id: string;
+  candidate_name: string;
   status: 'pending' | 'active' | 'completed' | 'failed';
   profile: string;
+  job_description: string;
+  flow_version: number;
+  scenario_data: import("./scenarios").Scenario | null;
+  role_question: string | null;
+  riddle_id: number | null;
   browser_hash: string | null;
   expires_at: Date | null;
   claimed_at: Date | null;

@@ -1,17 +1,17 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { CRITERIA, STAGES } from '../../lib/shared';
+import { CRITERIA, JOB_CRITERIA, JOB_STAGES, STAGES } from '../../lib/shared';
 
 type Status = 'pending' | 'active' | 'completed' | 'failed';
 type ListItem = {
   id: string; candidate_name: string; status: Status; stage: number; expires_at: string | null;
   created_at: string; completed_at: string | null; bank_issue: boolean;
 };
-type Scores = Partial<Record<typeof CRITERIA[number][0], number | null>>;
+type Scores = Partial<Record<typeof JOB_CRITERIA[number][0], number | null>>;
 type Invitation = { id?: string; link: string; expiresAt: string | null; qr: string };
 type InterviewDetail = {
-  id: string; candidate_name: string; candidate_email: string | null; profile: string; status: Status; can_share: boolean;
+  id: string; candidate_name: string; candidate_email: string | null; profile: string; job_description: string; flow_version: number; riddle_solution: string | null; status: Status; can_share: boolean;
   created_at: string; expires_at: string | null; reviewer_scores: Scores; reviewer_notes: string;
   evaluation: Record<string, { score: number; evidence: string; rationale: string }> | null;
   events: { stage: number; code: string; attempts: number; last_seen: string }[];
@@ -23,7 +23,7 @@ type InterviewDetail = {
     opened_at: string | null; deadline: string | null; submitted_at: string | null; completion_reason: string | null;
   }[];
 };
-type Results = { interviews: ListItem[]; remaining: number; links: { id: string; label: string; expires_at: string | null; created_at: string }[] };
+type Results = { interviews: ListItem[]; remaining: number; riddlesRemaining: number; links: { id: string; label: string; expires_at: string | null; created_at: string }[] };
 const labels: Record<Status, string> = { pending: 'Pendente', active: 'Em andamento', completed: 'Concluída', failed: 'Com falha' };
 const statusOptions = ['pending', 'active', 'completed', 'failed'] as const;
 const labelsEvents: Record<string, string> = {
@@ -134,7 +134,7 @@ export function Admin() {
     const fields = new FormData(form);
     void run(async () => {
       setInvite(await api('create', {
-        name: fields.get('name'), profile: fields.get('profile'), hours: neverExpires ? null : Number(fields.get('hours')),
+        name: fields.get('name'), profile: fields.get('profile'), jobDescription: fields.get('jobDescription'), hours: neverExpires ? null : Number(fields.get('hours')),
       }));
       form.reset();
       setShowCreate(false);
@@ -200,9 +200,10 @@ export function Admin() {
         setInvite(await api('invite?id=' + encodeURIComponent(detail.id)));
       })}>Mostrar convite</button>}
       {invitation}
+      {detail.job_description && <section className="card"><h2>Descrição da vaga</h2><p className="preserve">{detail.job_description}</p></section>}
       {detail.turns.length === 0 && <section className="card"><p>Esta pessoa ainda não iniciou a entrevista.</p></section>}
       {detail.turns.map(turn => <section className="card review-turn" key={turn.stage}>
-        <div className="eyebrow">Etapa {turn.stage} de 3</div><h2>{STAGES[turn.stage - 1]}</h2>
+        <div className="eyebrow">Etapa {turn.stage} de {detail.flow_version === 2 ? 5 : 3}</div><h2>{(detail.flow_version === 2 ? JOB_STAGES : STAGES)[turn.stage - 1]}</h2>
         <div className="comparison">
           <div><h3>Pergunta exibida</h3><p>{turn.question}</p>
             {turn.meeting_script && <details><summary>Trecho da reunião</summary><p lang="en">{turn.meeting_script}</p></details>}
@@ -212,6 +213,7 @@ export function Admin() {
           </div>
           <div><h3>{turn.stage === 2 ? 'Resposta digitada' : 'Transcrição'}</h3>
             <p className="preserve" lang={turn.stage === 2 ? 'en' : undefined}>{turn.response || turn.draft || 'Sem resposta disponível.'}</p>
+            {turn.stage === 5 && detail.riddle_solution && <p><strong>Gabarito para revisão:</strong> {detail.riddle_solution}</p>}
             {detail.recordings.filter(recording => recording.stage === turn.stage).map((recording, index) => <div key={recording.segment}>
               <h3>Áudio da resposta{detail.recordings.filter(item => item.stage === turn.stage).length > 1 ? ' · parte ' + (index + 1) : ''}</h3>
               <audio controls preload="none" aria-label={'Áudio da resposta da etapa ' + turn.stage + ', parte ' + (index + 1)} src={'/api/admin/audio?id=' + encodeURIComponent(detail.id) + '&stage=' + turn.stage + '&segment=' + encodeURIComponent(recording.segment)} />
@@ -228,7 +230,7 @@ export function Admin() {
         <div className="eyebrow">Critérios da entrevista</div><h2>Avaliação e revisão humana</h2>
         <p>As notas sugeridas ajudam na revisão. A decisão final é sua.</p>
         <form onSubmit={review}>
-          <div className="rubric">{CRITERIA.map(([key, label]) => {
+          <div className="rubric">{(detail.flow_version === 2 ? JOB_CRITERIA : CRITERIA).map(([key, label]) => {
             const suggested = detail.evaluation?.[key];
             return <div key={key} className="score-row"><div><h3>{label}</h3>
               {suggested ? <><p><strong>Sugestão {suggested.score}/2</strong> · {suggested.rationale}</p>
@@ -262,13 +264,14 @@ export function Admin() {
   return <main className="frame dashboard">
     <div className="breadcrumbs"><span className="eyebrow">Área do responsável</span>{logout}</div>
     <section className="admin-heading"><div><h1>Entrevistas</h1>
-      <p>{listing?.remaining ?? 0} {(listing?.remaining ?? 0) === 1 ? 'cenário inédito disponível' : 'cenários inéditos disponíveis'}</p></div>
-      <button disabled={!listing?.remaining} onClick={() => { setShowCreate(!showCreate); setInvite(undefined); setSaved(''); }}>{showCreate ? 'Fechar formulário' : 'Novo convite'}</button>
+      <p>{listing?.riddlesRemaining ?? 0} {(listing?.riddlesRemaining ?? 0) === 1 ? 'enigma lógico inédito disponível' : 'enigmas lógicos inéditos disponíveis'}</p></div>
+      <button disabled={!listing?.riddlesRemaining} onClick={() => { setShowCreate(!showCreate); setInvite(undefined); setSaved(''); }}>{showCreate ? 'Fechar formulário' : 'Novo convite'}</button>
     </section>
-    {!listing?.remaining && <p className="notice">O banco de cenários inéditos está esgotado.</p>}
+    {!listing?.riddlesRemaining && <p className="notice">O banco de enigmas inéditos está esgotado.</p>}
     {feedback}
     {showCreate && <section className="card"><h2>Novo convite</h2><form onSubmit={create}>
       <label className="field">Nome do convite<input name="name" required maxLength={150} placeholder="Ex. vaga de operações" /></label>
+      <label className="field">Descrição da vaga<textarea name="jobDescription" required rows={7} minLength={30} maxLength={8000} placeholder="Descreva as responsabilidades, competências e o contexto da vaga." /></label>
       <label className="field">Contexto profissional (opcional)<textarea name="profile" rows={3} maxLength={2000} placeholder="Ex. experiência com operações e logística" /></label>
       <label className="check"><input type="checkbox" name="never" checked={neverExpires} onChange={event => setNeverExpires(event.target.checked)} /> Convite sem expiração</label>
       <label className="field">Validade em horas<input name="hours" type="number" min={1} max={168} defaultValue={48} disabled={neverExpires} required={!neverExpires} /></label>

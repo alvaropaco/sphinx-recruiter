@@ -2,17 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { db, transaction } from '../../../lib/db';
 import { configuration } from '../../../lib/config';
-import { begin, claim, currentTurn, guideFor, recordEvent, speech, state, UPLOAD_GRACE_SECONDS } from '../../../lib/interviews';
+import { begin, claim, currentTurn, guideFor, interviewScenario, recordEvent, speech, state, UPLOAD_GRACE_SECONDS } from '../../../lib/interviews';
 import { BROWSER_COOKIE, bodyJson, checkOrigin, cookie, failure, hash, HttpError, json, limitedBody, privateHeaders, token, tokenPattern } from '../../../lib/security';
 import { resolveInvite } from '../../../lib/public-invites';
-import { getScenario } from '../../../lib/scenarios';
-import { INTRO, sentenceCount } from '../../../lib/shared';
+import { INTRO, JOB_INTRO, sentenceCount } from '../../../lib/shared';
 
 export const runtime = 'nodejs';
 const requestSchema = z.object({
   invite: z.string().regex(tokenPattern),
   action: z.enum(['state', 'claim', 'speech', 'begin', 'draft', 'finish', 'issue', 'voice_session', 'voice_transcript']),
-  stage: z.number().int().min(1).max(3).optional(),
+  stage: z.number().int().min(1).max(5).optional(),
   email: z.email().max(254).optional(),
   clip: z.enum(['intro', 'meeting', 'question']).optional(),
   text: z.string().max(4000).optional(),
@@ -64,7 +63,7 @@ async function upload(request: NextRequest) {
   const invite = request.headers.get('x-interview') || '';
   const checked = z.object({
     invite: z.string().regex(tokenPattern),
-    stage: z.union([z.literal(1), z.literal(3)]),
+    stage: z.union([z.literal(1), z.literal(3), z.literal(4), z.literal(5)]),
     segment: z.uuid(),
     part: z.number().int().min(0).max(179),
     rate: z.number().int().min(8000).max(96000),
@@ -143,8 +142,8 @@ export async function POST(request: NextRequest) {
         if (!response.ok) throw new HttpError(503, 'servico_voz_indisponivel');
         signedUrl = z.object({ signed_url: z.url() }).parse(await response.json()).signed_url;
       }
-      const introductory = data.stage === 1 ? [INTRO, turn.meeting_script, turn.question].filter(Boolean).join(' ') : turn.question;
-      const scenario = getScenario(interview.scenario_id);
+      const introductory = data.stage === 1 ? [interview.flow_version === 2 ? JOB_INTRO : INTRO, turn.meeting_script, turn.question].filter(Boolean).join(' ') : turn.question;
+      const scenario = interviewScenario(interview);
       const context = {
         stage: data.stage,
         meeting: scenario.meeting,

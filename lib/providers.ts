@@ -15,7 +15,7 @@ export class ProviderError extends Error {
   constructor(readonly provider: 'llm' | 'tts' | 'stt', readonly reason?: 'payment') { super(provider); }
 }
 
-async function structured<T>(model: string, system: string, data: unknown, schema: Schema, validator: z.ZodType<T>) {
+export async function structured<T>(model: string, system: string, data: unknown, schema: Schema, validator: z.ZodType<T>) {
   try {
     const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(12000),

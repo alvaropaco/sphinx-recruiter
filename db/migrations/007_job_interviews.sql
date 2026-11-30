@@ -1,0 +1,17 @@
+ALTER TABLE public_invites ADD COLUMN job_description text NOT NULL DEFAULT '';
+ALTER TABLE interviews ADD COLUMN job_description text NOT NULL DEFAULT '';
+ALTER TABLE interviews ADD COLUMN flow_version smallint NOT NULL DEFAULT 1 CHECK (flow_version IN (1,2));
+ALTER TABLE interviews ADD COLUMN scenario_data jsonb;
+ALTER TABLE interviews ADD COLUMN role_question text;
+ALTER TABLE interviews ADD COLUMN riddle_id integer;
+CREATE UNIQUE INDEX interviews_unique_riddle ON interviews(riddle_id) WHERE riddle_id IS NOT NULL;
+ALTER TABLE interviews DROP CONSTRAINT interviews_stage_check;
+ALTER TABLE interviews ADD CONSTRAINT interviews_stage_check CHECK (stage BETWEEN 1 AND 5);
+ALTER TABLE turns DROP CONSTRAINT turns_stage_check;
+ALTER TABLE turns ADD CONSTRAINT turns_stage_check CHECK (stage BETWEEN 1 AND 5);
+ALTER TABLE audio_chunks DROP CONSTRAINT audio_chunks_stage_check;
+ALTER TABLE audio_chunks ADD CONSTRAINT audio_chunks_stage_check CHECK (stage IN (1,3,4,5));
+ALTER TABLE recorded_audio_chunks DROP CONSTRAINT recorded_audio_chunks_stage_check;
+ALTER TABLE recorded_audio_chunks ADD CONSTRAINT recorded_audio_chunks_stage_check CHECK (stage IN (1,3,4,5));
+ALTER TABLE live_transcripts DROP CONSTRAINT live_transcripts_stage_check;
+ALTER TABLE live_transcripts ADD CONSTRAINT live_transcripts_stage_check CHECK (stage BETWEEN 1 AND 5);

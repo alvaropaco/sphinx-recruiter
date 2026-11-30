@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Conversation, type VoiceConversation } from '@elevenlabs/client';
-import { sentenceCount, STAGES, type CandidateState } from '../../lib/shared';
+import { JOB_STAGES, sentenceCount, STAGES, type CandidateState } from '../../lib/shared';
 import { LiveRecorder } from '../../lib/live-recorder';
 import { MicrophoneIcon, VoicePanel, VoiceRoom } from './voice-room';
 
@@ -46,7 +46,7 @@ export function LiveInterview() {
   async function request(invite: string, action: string, fields: Record<string, unknown> = {}) {
     const result = await fetch('/api/interview', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invite, action, ...fields }), signal: AbortSignal.timeout(25000),
+      body: JSON.stringify({ invite, action, ...fields }), signal: AbortSignal.timeout(action === 'claim' ? 60000 : 25000),
     });
     if (!result.ok) throw new Error((await result.json().catch(() => ({}))).error || 'connection');
     return result.json();
@@ -313,7 +313,9 @@ export function LiveInterview() {
       const next = await request(key, 'claim', { email: email.trim() });
       apply(next);
       acceptAudio(next.id);
-    } catch { setError('Não foi possível entrar. Verifique o microfone e a conexão.'); }
+    } catch (reason) { setError(reason instanceof Error && reason.message === 'geracao_vaga'
+      ? 'Não foi possível preparar as perguntas da vaga agora. Tente entrar novamente.'
+      : 'Não foi possível entrar. Verifique o microfone e a conexão.'); }
     finally { setBusy(false); }
   }
 
@@ -412,7 +414,7 @@ export function LiveInterview() {
   </VoicePanel></VoiceRoom>;
 
   const voiceStatus = state.processing ? 'Preparando a próxima etapa' : connected ? speaking ? 'Entrevistadora falando' : stage === 2 ? 'Escreva sua resposta' : 'Ouvindo você' : 'Conectando à sala';
-  return <VoiceRoom live speaking={speaking} conversation={conversation}><VoicePanel eyebrow={'Etapa ' + stage + ' de 3'} title={STAGES[(stage || 1) - 1]}>
+  return <VoiceRoom live speaking={speaking} conversation={conversation}><VoicePanel eyebrow={'Etapa ' + stage + ' de ' + (state.totalStages || 3)} title={(state.totalStages === 5 ? JOB_STAGES : STAGES)[(stage || 1) - 1]}>
     <div className="voice-progress"><span>{stage === 2 ? 'Resposta por escrito' : 'Conversa por voz'}</span><strong aria-label="Tempo restante">{seconds === null ? '1:30' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')}</strong></div>
     <div className="voice-status" role="status">{voiceStatus}</div>
     {state.messages && <div className="voice-slack">{state.messages.map((item,index)=><div key={item}><strong>{index ? 'Atualização' : 'Mensagem inicial'}</strong><p lang="en">{item}</p></div>)}</div>}

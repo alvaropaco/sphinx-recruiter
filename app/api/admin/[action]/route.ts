@@ -3,9 +3,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { configuration } from '../../../../lib/config';
 import { db, transaction } from '../../../../lib/db';
-import { remainingScenarios } from '../../../../lib/interviews';
+import { remainingRiddles, remainingScenarios } from '../../../../lib/interviews';
+import { getRiddle } from '../../../../lib/riddles';
 import { ADMIN_COOKIE, bodyJson, checkOrigin, cookie, equivalent, failure, hash, HttpError, isAdmin, json, makeAdminSession, seal, token, unseal } from '../../../../lib/security';
-import { CRITERIA } from '../../../../lib/shared';
+import { JOB_CRITERIA } from '../../../../lib/shared';
 import { wave } from '../../../../lib/worker';
 
 type Context = { params: Promise<{ action: string }> };
@@ -50,20 +51,21 @@ export async function GET(request: NextRequest, context: Context) {
     if (!isAdmin(request)) throw new HttpError(401, 'login');
     const { action } = await context.params;
     if (action === 'list') {
-      const [results, remaining, links] = await Promise.all([
+      const [results, remaining, riddlesRemaining, links] = await Promise.all([
         db().query(`SELECT id,candidate_name,status,stage,expires_at,created_at,completed_at,
            EXISTS(SELECT 1 FROM technical_events e WHERE e.interview_id=i.id AND code='banco_esgotado') AS bank_issue
            FROM interviews i ORDER BY created_at DESC`),
         remainingScenarios(),
+        remainingRiddles(),
         db().query('SELECT id,label,created_at,expires_at FROM public_invites ORDER BY created_at DESC'),
       ]);
-      return json({ interviews: results.rows, remaining, links: links.rows });
+      return json({ interviews: results.rows, remaining, riddlesRemaining, links: links.rows });
     }
     const id = requireId(request.nextUrl.searchParams.get('id'));
     if (action === 'audio') {
       const stage = Number(request.nextUrl.searchParams.get('stage'));
       const segment = requireId(request.nextUrl.searchParams.get('segment'));
-      if (stage !== 1 && stage !== 3) throw new HttpError(400, 'dados_invalidos');
+      if (![1,3,4,5].includes(stage)) throw new HttpError(400, 'dados_invalidos');
       const { rows: [recording] } = await db().query<{ rate: number; audio: Buffer }>(
         `SELECT min(sample_rate) AS rate,string_agg(bytes,''::bytea ORDER BY part) AS audio
          FROM recorded_audio_chunks WHERE interview_id=$1 AND stage=$2 AND segment=$3 HAVING count(*)>0`, [id, stage, segment]);
@@ -75,7 +77,7 @@ export async function GET(request: NextRequest, context: Context) {
     }
     if (action === 'detail') {
       const [details, turns, events, agentMessages, recordings] = await Promise.all([
-        db().query(`SELECT id,candidate_name,candidate_email,profile,stage,status,created_at,expires_at,completed_at,evaluation,reviewer_scores,reviewer_notes,
+        db().query(`SELECT id,candidate_name,candidate_email,profile,job_description,flow_version,riddle_id,stage,status,created_at,expires_at,completed_at,evaluation,reviewer_scores,reviewer_notes,
           invite_secret IS NOT NULL AND (expires_at IS NULL OR expires_at>now()) AS can_share FROM interviews WHERE id=$1`, [id]),
         db().query(`SELECT stage,question,messages,meeting_script,opened_at,deadline,submitted_at,completion_reason,
           reference_source,reference_quote,response,draft FROM turns WHERE interview_id=$1 ORDER BY stage`, [id]),
@@ -84,7 +86,7 @@ export async function GET(request: NextRequest, context: Context) {
         db().query('SELECT stage,segment,min(created_at) AS started_at FROM recorded_audio_chunks WHERE interview_id=$1 GROUP BY stage,segment ORDER BY min(created_at)', [id]),
       ]);
       if (!details.rowCount) throw new HttpError(404, 'sessao_indisponivel');
-      return json({ ...details.rows[0], turns: turns.rows, events: events.rows, agent_messages: agentMessages.rows, recordings: recordings.rows });
+      return json({ ...details.rows[0], riddle_solution: getRiddle(details.rows[0].riddle_id)?.answer || null, turns: turns.rows, events: events.rows, agent_messages: agentMessages.rows, recordings: recordings.rows });
     }
     if (action === 'invite') {
       const { rows: [row] } = await db().query(
@@ -103,12 +105,13 @@ export async function GET(request: NextRequest, context: Context) {
 const createSchema = z.object({
   name: z.string().trim().min(1).max(150),
   profile: z.string().trim().max(2000).default(''),
+  jobDescription: z.string().trim().max(8000).default(''),
   hours: z.number().int().min(1).max(168).nullable().default(48),
 });
 
 const reviewSchema = z.object({
   id: identifier, notes: z.string().max(6000),
-  scores: z.object(Object.fromEntries(CRITERIA.map(([key]) => [
+  scores: z.object(Object.fromEntries(JOB_CRITERIA.map(([key]) => [
     key, z.number().int().min(0).max(2).nullable().optional(),
   ]))),
 });
@@ -128,14 +131,14 @@ export async function POST(request: NextRequest, context: Context) {
     if (action === 'create') {
       const parsed = createSchema.safeParse(data);
       if (!parsed.success) throw new HttpError(422, 'dados_invalidos');
-      if (!await remainingScenarios()) throw new HttpError(409, 'banco_esgotado');
+      if (parsed.data.jobDescription ? !await remainingRiddles() : !await remainingScenarios()) throw new HttpError(409, 'banco_esgotado');
       const secret = token();
-      const { name, profile, hours } = parsed.data;
+      const { name, profile, jobDescription, hours } = parsed.data;
       const expiresAt = hours === null ? null : new Date(Date.now() + hours * 3600_000);
       const artifact = await invitation(secret, expiresAt);
       const { rows: [row] } = await db().query(
-        'INSERT INTO public_invites(label,profile,invite_hash,invite_secret,expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id',
-        [name, profile, hash(secret), seal(secret), expiresAt]);
+        'INSERT INTO public_invites(label,profile,invite_hash,invite_secret,expires_at,job_description) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+        [name, profile, hash(secret), seal(secret), expiresAt, jobDescription]);
       return json({ ...artifact, id: row.id }, 201);
     }
     if (action === 'review') {

@@ -125,15 +125,19 @@ try {
   await adminPage.getByRole('button', { name: 'Novo convite', exact: true }).click();
   await adminPage.getByLabel('Nome do convite').fill(prefix + ' Candidata fictícia');
   await adminPage.getByLabel('Contexto profissional').fill('Experiência fictícia em pagamentos');
+  await adminPage.getByLabel('Descrição da vaga').fill('Profissional de atendimento que acompanha pagamentos, registra problemas e comunica decisões aos clientes.');
   const creation = adminPage.waitForResponse(response => response.url().endsWith('/api/admin/create'));
   await adminPage.getByRole('button', { name: 'Gerar convite e QR code' }).click();
-  const created = await (await creation).json();
+  const createdJob = await (await creation).json();
   const artifact = adminPage.getByAltText('QR code do convite público');
   const scanned = decode(await artifact.getAttribute('src'));
-  assert.equal(scanned, created.link);
+  assert.equal(scanned, createdJob.link);
   assert.equal(new URL(scanned).pathname, '/entrevista');
   assert.match(new URL(scanned).hash, /^#[A-Za-z0-9_-]{43}$/);
   assert.equal(new URL(scanned).search, '');
+  const created = await (await post(admin, '/api/admin/create', {
+    name: prefix + ' Legado fictício', profile: 'Experiência fictícia em pagamentos', hours: 48,
+  })).json();
   const permanent = await (await post(admin, '/api/admin/create', {
     name: prefix + ' Sem expiração', hours: null,
   })).json();
@@ -342,6 +346,50 @@ try {
   await candidate(other, secondToken, 'finish', { stage: 2, text: '', revision: Date.now() });
   await waitFor(async () => (await row(second.id, 3))?.reference_source === 'fact');
   console.log('✓ Encerramento automático sem navegador e mudança de cenário pela referência de reserva.');
+
+  // New vacancies use their job description and keep old three-stage interviews intact.
+  const jobVisitor = await browser.newContext();
+  const jobToken = new URL(createdJob.link).hash.slice(1);
+  const jobPending = await candidate(jobVisitor, jobToken, 'state');
+  assert.equal(jobPending.totalStages, 5);
+  const jobStarted = await candidate(jobVisitor, jobToken, 'claim', { email: 'vaga-ficticia@example.test' });
+  assert.equal(jobStarted.status, 'active');
+  assert.equal(jobStarted.totalStages, 5);
+  const jobRow = (await pool.query('SELECT flow_version,job_description,riddle_id FROM interviews WHERE id=$1', [jobStarted.id])).rows[0];
+  assert.equal(jobRow.flow_version, 2);
+  assert.match(jobRow.job_description, /atendimento/);
+  assert.ok(jobRow.riddle_id);
+  for (let stage = 1; stage <= 5; stage++) {
+    const current = await candidate(jobVisitor, jobToken, 'state');
+    assert.equal(current.stage, stage);
+    assert.equal(current.totalStages, 5);
+    const credentials = await candidate(jobVisitor, jobToken, 'voice_session', { stage });
+    if (stage === 5) assert.ok(!JSON.stringify(credentials).includes('riddle_solution'));
+    await candidate(jobVisitor, jobToken, 'begin', { stage });
+    if (stage === 2) {
+      await candidate(jobVisitor, jobToken, 'finish', { stage, text: 'I will check the status. I will update the client shortly.', revision: Date.now() });
+    } else {
+      const voicePart = { stage, segment: randomUUID(), event: 1, text: 'Vou verificar o contexto e explicar meu raciocínio antes de decidir.' };
+      await candidate(jobVisitor, jobToken, 'voice_transcript', voicePart);
+      if (stage >= 4) {
+        const headers = { Origin: APP_URL, 'Content-Type': 'application/octet-stream', 'X-Recording': 'retained',
+          'X-Interview': jobToken, 'X-Stage': String(stage), 'X-Segment': randomUUID(), 'X-Part': '0', 'X-Sample-Rate': '16000' };
+        assert.equal((await (await jobVisitor.request.post(APP_URL + '/api/interview', { data: Buffer.from([0,0,1,0]), headers })).json()).accepted, true);
+      }
+      await candidate(jobVisitor, jobToken, 'finish', { stage });
+    }
+    await waitFor(async () => {
+      const result = await candidate(jobVisitor, jobToken, 'state');
+      return stage === 5 ? result.status === 'completed' : result.stage === stage + 1;
+    }, 30);
+  }
+  const jobDetail = await (await admin.request.get(APP_URL + '/api/admin/detail?id=' + jobStarted.id)).json();
+  assert.equal(jobDetail.turns.length, 5);
+  assert.ok(jobDetail.riddle_solution);
+  assert.ok(jobDetail.evaluation.role_fit && jobDetail.evaluation.logic);
+  assert.deepEqual(jobDetail.recordings.map(item => item.stage), [4, 5]);
+  await jobVisitor.close();
+  console.log('✓ Vaga com descrição, cinco etapas, enigma e áudio preservado.');
 
   const overdue = await (await post(admin, '/api/admin/create', { name: prefix + ' Convite fictício expirado' })).json();
   await pool.query("UPDATE public_invites SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [overdue.id]);

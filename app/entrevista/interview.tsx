@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { checkDisk, loadChunks, purgeOldChunks, removeChunk, saveChunk, type Chunk } from '../../lib/audio-queue';
-import { INTRO, sentenceCount, STAGES, TURN_SECONDS, type CandidateState } from '../../lib/shared';
+import { INTRO, JOB_INTRO, JOB_STAGES, sentenceCount, STAGES, TURN_SECONDS, type CandidateState } from '../../lib/shared';
 
 type Clip = 'intro' | 'meeting' | 'question';
 type Mic = { stream: MediaStream; context: AudioContext; source: MediaStreamAudioSourceNode; analyser: AnalyserNode };
@@ -55,7 +55,7 @@ export function Interview() {
   const disconnectionStage = useRef<number>(undefined);
   const activeStage = state?.status === 'active' ? state.stage : undefined;
   const stage = activeStage ?? 0;
-  const isOral = stage === 1 || stage === 3;
+  const isOral = !!stage && stage !== 2;
   const seconds = state?.deadline ? Math.max(0, Math.ceil((state.deadline - currentTime) / 1000)) : null;
   const waiting = !!state?.processing || finishing;
 
@@ -64,7 +64,7 @@ export function Interview() {
   async function request(key: string, action: string, fields: Record<string, unknown> = {}) {
     const response = await fetch('/api/interview', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invite: key, action, ...fields }), signal: AbortSignal.timeout(28000),
+      body: JSON.stringify({ invite: key, action, ...fields }), signal: AbortSignal.timeout(action === 'claim' ? 60000 : 28000),
     });
     setOnline(true);
     if (!response.ok) throw new Error((await response.json()).error);
@@ -497,8 +497,8 @@ export function Interview() {
     <section className="card">
       <div className="eyebrow">Seu convite</div>
       <h1>Antes de começar</h1>
-      <p>Você vai responder três perguntas sobre o mesmo atendimento fictício. Cada resposta tem até 90 segundos.</p>
-      <ol className="agenda">{STAGES.map((label, index) => <li key={label}><span>{index + 1}</span>{label}</li>)}</ol>
+      <p>Você vai responder {state.totalStages === 5 ? 'cinco perguntas, incluindo um enigma de lógica' : 'três perguntas sobre o mesmo atendimento fictício'}. Cada resposta tem até 90 segundos.</p>
+      <ol className="agenda">{(state.totalStages === 5 ? JOB_STAGES : STAGES).map((label, index) => <li key={label}><span>{index + 1}</span>{label}</li>)}</ol>
       <div className="microphone">
         <div><h2>Teste o microfone</h2><p>Fale algumas palavras e confira se o medidor reage.</p></div>
         <button className="secondary" disabled={busy} onClick={() => void testMic()}>{micReady ? 'Testar novamente' : 'Ativar microfone'}</button>
@@ -531,16 +531,16 @@ export function Interview() {
   }
 
   return <main className="frame narrow journey">
-    <nav className="progress" aria-label="Progresso da entrevista">{STAGES.map((label, index) => <span key={label}
+    <nav className="progress" aria-label="Progresso da entrevista">{(state.totalStages === 5 ? JOB_STAGES : STAGES).map((label, index) => <span key={label}
       aria-current={index + 1 === stage ? 'step' : undefined} className={index + 1 <= stage ? 'reached' : ''}>{index + 1}<span>{label}</span></span>)}</nav>
     <section className="card interview-card">
       <div className="turn-heading">
-        <div><div className="eyebrow">Etapa {stage} de 3</div><h1>{STAGES[stage - 1]}</h1></div>
+        <div><div className="eyebrow">Etapa {stage} de {state.totalStages || 3}</div><h1>{(state.totalStages === 5 ? JOB_STAGES : STAGES)[stage - 1]}</h1></div>
         <div className={'timer' + (seconds !== null && seconds <= 15 ? ' urgent' : '')} aria-label="Tempo restante">
           {Math.floor((seconds ?? TURN_SECONDS) / 60)}:{String((seconds ?? TURN_SECONDS) % 60).padStart(2, '0')}
         </div>
       </div>
-      {stage === 1 && !state.deadline && <p>{INTRO}</p>}
+      {stage === 1 && !state.deadline && <p>{state.totalStages === 5 ? JOB_INTRO : INTRO}</p>}
       {state.messages && <div className="slack" aria-label="Mensagens do Slack em inglês">
         {state.messages.map((item, index) => <div key={item}><strong>{index === 0 ? 'Mensagem inicial' : 'Atualização'}</strong><p lang="en">{item}</p></div>)}
       </div>}
