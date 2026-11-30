@@ -166,7 +166,7 @@ async function claimJob(interview: Interview, inviteHash: string, browserHash: s
       if ((await takenScenarios(client)).has(signature)) return false;
       const { rows: [similarFacts] } = await client.query(
         `SELECT EXISTS(SELECT 1 FROM interviews WHERE scenario_data IS NOT NULL
-          AND similarity(normalize_question(scenario_data->'facts'->>0 || ' ' || scenario_data->'facts'->>1 || ' ' || scenario_data->'facts'->>2 || ' ' || scenario_data->'facts'->>3), normalize_question($1)) >= 0.70) AS conflict`,
+          AND similarity(normalize_question((scenario_data->'facts'->>0) || ' ' || (scenario_data->'facts'->>1) || ' ' || (scenario_data->'facts'->>2) || ' ' || (scenario_data->'facts'->>3)), normalize_question($1)) >= 0.70) AS conflict`,
         [scenario.facts.join(' ')]);
       if (similarFacts.conflict) return false;
       for (const question of [scenario.opening, scenario.slack, roleQuestion]) {
