@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Conversation, type VoiceConversation } from '@elevenlabs/client';
 import { JOB_STAGES, sentenceCount, STAGES, type CandidateState } from '../../lib/shared';
 import { LiveRecorder } from '../../lib/live-recorder';
+import { mouthCues, type MouthCue } from '../../lib/sphinx-motion';
 import { MicrophoneIcon, VoicePanel, VoiceRoom } from './voice-room';
 
 type SavedMessage = { stage: number; segment: string; event: number; text: string; role: 'user' | 'agent' };
@@ -29,10 +30,11 @@ export function LiveInterview() {
   const current = useRef<CandidateState>(undefined);
   const micCheck = useRef<{ stream: MediaStream; context: AudioContext; timer: number } | null>(null);
   const conversation = useRef<VoiceConversation>(null);
+  const mouth = useRef<MouthCue[]>([]);
   const connecting = useRef(false);
   const finishing = useRef(false);
   const queued = useRef<SavedMessage[]>([]);
-  const draining = useRef<Promise<void> | null>(null);
+  const draining = useRef<{ items: SavedMessage[]; promise: Promise<void> } | null>(null);
   const timeOffset = useRef(0);
   const hasSpoken = useRef(false);
   const recorder = useRef<LiveRecorder | null>(null);
@@ -46,13 +48,26 @@ export function LiveInterview() {
   async function request(invite: string, action: string, fields: Record<string, unknown> = {}) {
     const result = await fetch('/api/interview', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invite, action, ...fields }), signal: AbortSignal.timeout(action === 'claim' ? 60000 : 25000),
+      body: JSON.stringify({ invite, action, ...fields }), signal: AbortSignal.timeout(action === 'claim' ? 60000 : action === 'voice_transcript' ? 5000 : 25000),
     });
-    if (!result.ok) throw new Error((await result.json().catch(() => ({}))).error || 'connection');
+    if (!result.ok) {
+      const body = await result.json().catch(() => ({}));
+      throw Object.assign(new Error(body.error || 'connection'), { status: result.status });
+    }
     return result.json();
   }
 
   function apply(next: CandidateState) {
+    if (!alive.current) return;
+    const previous = current.current;
+    if (previous?.id && previous.id === next.id) {
+      if (previous.status === 'completed') return;
+      if (previous.status === 'active' && next.status === 'active') {
+        if ((previous.stage || 0) > (next.stage || 0)) return;
+        if (previous.stage === next.stage && previous.processing && !next.processing) return;
+        if (previous.stage === next.stage && previous.deadline && !next.deadline) return;
+      }
+    }
     if (next.id && consentId.current !== next.id) {
       consentId.current = next.id;
       try { setAudioConsent(localStorage.getItem('career-audio-consent:' + next.id) === 'yes'); }
@@ -70,6 +85,7 @@ export function LiveInterview() {
       setDraft(selected.text);
       revision.current = selected.revision;
       setError('');
+      setRecordingError(false);
     }
     current.current = next;
     setState(next);
@@ -100,22 +116,30 @@ export function LiveInterview() {
     return snapshot?.id && snapshot.stage ? 'career-voice-queue:' + snapshot.id + ':' + snapshot.stage : undefined;
   }
 
-  function saveQueue() {
-    const storageKey = queueKey();
-    if (storageKey) try { localStorage.setItem(storageKey, JSON.stringify(queued.current)); } catch {}
+  function saveQueue(storageKey: string | undefined, items: SavedMessage[]) {
+    if (storageKey) try { localStorage.setItem(storageKey, JSON.stringify(items)); } catch {}
   }
 
   async function drain() {
-    if (draining.current) return draining.current;
-    draining.current = (async () => {
-      while (queued.current.length) {
-        const item = queued.current[0];
-        await request(key, 'voice_transcript', item);
-        queued.current.shift();
-        saveQueue();
+    const items = queued.current;
+    const storageKey = queueKey();
+    if (draining.current?.items === items) return draining.current.promise;
+    const promise = (async () => {
+      while (items.length) {
+        const item = items[0];
+        try {
+          await request(key, 'voice_transcript', item);
+        } catch (error) {
+          // A late or malformed transcript cannot be accepted if retried.
+          const status = (error as { status?: number }).status;
+          if (![400, 409, 413, 422].includes(status ?? 0)) throw error;
+        }
+        items.shift();
+        saveQueue(storageKey, items);
       }
     })();
-    try { await draining.current; } finally { draining.current = null; }
+    draining.current = { items, promise };
+    try { await promise; } finally { if (draining.current?.promise === promise) draining.current = null; }
   }
 
   async function startVoice(turn: number) {
@@ -123,13 +147,13 @@ export function LiveInterview() {
     connecting.current = true;
     setError('');
     const storageKey = queueKey();
-    if (storageKey) {
+    if (storageKey && queued.current[0]?.stage !== turn) {
       try {
         const saved = localStorage.getItem(storageKey);
         queued.current = saved ? JSON.parse(saved) : [];
       } catch { queued.current = []; }
     }
-    let retired = false;
+    let voice: VoiceConversation | undefined;
     try {
       const credentials = await request(key, 'voice_session', { stage: turn });
       const segment = crypto.randomUUID();
@@ -138,7 +162,8 @@ export function LiveInterview() {
         signedUrl: credentials.signedUrl,
         connectionType: 'websocket',
         onConversationCreated: instance => {
-          if (!current.current?.deadline) instance.setMicMuted(true);
+          voice = instance as VoiceConversation;
+          if (!current.current?.deadline) voice.setMicMuted(true);
         },
         overrides: {
           agent: {
@@ -148,44 +173,53 @@ export function LiveInterview() {
             },
           },
         },
+        onAudioAlignmentPlayback: ({ alignment }) => {
+          if (current.current?.stage !== turn) return;
+          const playback = performance.now();
+          mouth.current = [...mouth.current.filter(cue => cue.end > playback), ...mouthCues(alignment, playback)];
+        },
+        onInterruption: () => { mouth.current = []; },
         onModeChange: ({ mode }) => {
+          if (current.current?.stage !== turn || current.current.processing || finishing.current) return;
           setSpeaking(mode === 'speaking');
           if (mode === 'speaking') hasSpoken.current = true;
           if (mode === 'listening' && hasSpoken.current && !current.current?.deadline && current.current?.stage === turn) {
             void request(key, 'begin', { stage: turn }).then(async next => {
               apply(next);
+              if (next.stage !== turn || next.processing) return;
               if (turn !== 2) await startRecording(next);
-              conversation.current?.setMicMuted(false);
+              if (current.current?.stage === turn && !finishing.current) voice?.setMicMuted(false);
             }).catch(() => setError('Não foi possível iniciar o prazo. Reconecte para continuar.'));
           }
         },
         onMessage: ({ role, message, event_id }) => {
-          if (!/\p{L}/u.test(message) || current.current?.stage !== turn) return;
+          if (!/\p{L}/u.test(message) || current.current?.stage !== turn || current.current.processing) return;
           if (role === 'user' && (turn === 2 || !current.current.deadline)) return;
           queued.current.push({ stage: turn, segment, event: event_id, text: message.slice(0, 4000), role });
-          saveQueue();
-          void drain().catch(() => setError('Reconectando para salvar sua resposta.'));
+          saveQueue(storageKey, queued.current);
+          void drain().catch(() => {});
           if (role === 'user' && /(?:^|[.!?]\s+)(?:(?:eu|j[aá])\s+)?(?:terminei|conclu[ií]|finalizei)(?:\s+(?:minha resposta|a resposta))?[.!\s]*$/i.test(message)) {
-            window.setTimeout(() => void finish(), 700);
+            window.setTimeout(() => { if (current.current?.stage === turn) void finish(); }, 700);
           }
         },
         onDisconnect: details => {
+          if (!voice || conversation.current !== voice) return;
+          conversation.current = null;
           setConnected(false);
           setSpeaking(false);
-          if (!retired && details.reason !== 'user' && current.current?.status === 'active')
+          if (details.reason !== 'user' && current.current?.stage === turn && !current.current.processing)
             setError('A conexão de voz foi interrompida. Reconecte para continuar.');
         },
         onError: () => setError('Não foi possível manter a conexão de voz. Tente reconectar.'),
       });
       if (!alive.current || current.current?.stage !== turn || current.current?.processing) {
-        retired = true;
         await instance.endSession();
         return;
       }
       conversation.current = instance as VoiceConversation;
       setConnected(true);
-      if (turn !== 2 && current.current?.deadline) await startRecording(current.current);
-      void drain().catch(() => setError('Reconectando para salvar sua resposta.'));
+      if (turn !== 2 && current.current?.deadline && !finishing.current) void startRecording(current.current);
+      void drain().catch(() => {});
     } catch {
       setError('Não foi possível conectar à sala de voz. Verifique o microfone e tente novamente.');
     } finally {
@@ -226,12 +260,13 @@ export function LiveInterview() {
     if (current.current) await startRecording(current.current);
   }
 
-  async function leaveVoice() {
+  function leaveVoice() {
     const active = conversation.current;
     conversation.current = null;
+    mouth.current = [];
     setConnected(false);
     setSpeaking(false);
-    if (active) await active.endSession();
+    if (active) void active.endSession().catch(() => {});
   }
 
   useEffect(() => {
@@ -331,22 +366,30 @@ export function LiveInterview() {
     finishing.current = true;
     setBusy(true);
     try {
-      await drain();
       if (startingRecording.current) await startingRecording.current;
-      if (snapshot.stage !== 2 && !recorder.current) throw new Error('gravacao');
-      if (snapshot.stage !== 2 && recorder.current) {
-        const capture = recorder.current;
+      const transcript = drain().catch(() => {});
+      if (snapshot.stage !== 2 && snapshot.id) {
+        const capture = recorder.current ?? new LiveRecorder(key, snapshot.id, snapshot.stage, snapshot.deadline, timeOffset.current, () => {});
         await capture.stop();
-        recorder.current = null;
       }
+      // Audio is the primary record. Give in-flight captions a short chance to arrive.
+      await Promise.race([transcript, new Promise(resolve => window.setTimeout(resolve, 1200))]);
+      if (current.current?.stage !== snapshot.stage || current.current.processing) return;
       const data = snapshot.stage === 2 ? { stage: 2, text: draftRef.current, revision: revision.current } : { stage: snapshot.stage };
       const next = await request(key, 'finish', data);
-      await leaveVoice();
+      if (current.current?.stage !== snapshot.stage) return;
+      if (next.status === 'active' && next.stage === snapshot.stage && !next.processing) return;
+      recorder.current = null;
+      leaveVoice();
       if (snapshot.stage === 2 && snapshot.id && (next.processing || next.stage !== 2)) {
         try { localStorage.removeItem('career-draft:' + snapshot.id); } catch {}
       }
       apply(next);
-    } catch { setError('Não foi possível salvar toda a resposta. Verifique o microfone e a conexão e tente novamente.'); }
+    } catch {
+      if (current.current?.stage === snapshot.stage && !current.current.processing) {
+        setError('O envio ainda não foi confirmado. Verifique sua conexão e tente enviar novamente.');
+      }
+    }
     finally { finishing.current = false; setBusy(false); }
   }
 
@@ -358,13 +401,30 @@ export function LiveInterview() {
     return () => window.clearTimeout(timer);
   }, [draft, key, stage, state?.deadline, state?.processing, seconds === 0]);
 
+  const waitingForServer = !!stage && (busy || !!state?.processing || seconds === 0);
   useEffect(() => {
-    if (!state?.processing) return;
-    const timer = window.setInterval(() => {
-      void request(key, 'state').then(apply).catch(() => {});
-    }, 1500);
-    return () => window.clearInterval(timer);
-  }, [key, state?.processing]);
+    if (!waitingForServer || !key) return;
+    let stopped = false;
+    let timer: number;
+    async function poll() {
+      try {
+        const next: CandidateState = await request(key, 'state');
+        if (stopped) return;
+        if (next.status !== 'active' || next.stage !== stage || next.processing) {
+          if (!current.current?.processing) {
+            const capture = recorder.current;
+            recorder.current = null;
+            void capture?.close();
+            leaveVoice();
+          }
+          apply(next);
+        }
+      } catch { /* Retry on the next poll. */ }
+      if (!stopped) timer = window.setTimeout(poll, 1500);
+    }
+    timer = window.setTimeout(poll, 1500);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [key, stage, waitingForServer]);
 
   useEffect(() => {
     if (seconds === 0 && !state?.processing) void finish();
@@ -413,8 +473,8 @@ export function LiveInterview() {
     <button className="voice-full" onClick={() => state.id && acceptAudio(state.id)}>Concordar e continuar</button>
   </VoicePanel></VoiceRoom>;
 
-  const voiceStatus = state.processing ? 'Preparando a próxima etapa' : connected ? speaking ? 'Entrevistadora falando' : stage === 2 ? 'Escreva sua resposta' : 'Ouvindo você' : 'Conectando à sala';
-  return <VoiceRoom live speaking={speaking} conversation={conversation}><VoicePanel eyebrow={'Etapa ' + stage + ' de ' + (state.totalStages || 3)} title={(state.totalStages === 5 ? JOB_STAGES : STAGES)[(stage || 1) - 1]}>
+  const voiceStatus = state.processing ? 'Preparando a próxima etapa' : busy || seconds === 0 ? 'Salvando sua resposta' : connected ? speaking ? 'Entrevistadora falando' : stage === 2 ? 'Escreva sua resposta' : 'Ouvindo você' : 'Conectando à sala';
+  return <VoiceRoom live speaking={speaking} conversation={conversation} mouth={mouth}><VoicePanel eyebrow={'Etapa ' + stage + ' de ' + (state.totalStages || 3)} title={(state.totalStages === 5 ? JOB_STAGES : STAGES)[(stage || 1) - 1]}>
     <div className="voice-progress"><span>{stage === 2 ? 'Resposta por escrito' : 'Conversa por voz'}</span><strong aria-label="Tempo restante">{seconds === null ? '1:30' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')}</strong></div>
     <div className="voice-status" role="status">{voiceStatus}</div>
     {state.messages && <div className="voice-slack">{state.messages.map((item,index)=><div key={item}><strong>{index ? 'Atualização' : 'Mensagem inicial'}</strong><p lang="en">{item}</p></div>)}</div>}
@@ -430,6 +490,6 @@ export function LiveInterview() {
     {error && <p className="voice-notice" role="alert">{error}</p>}
     {recordingError && seconds !== 0 && <button className="voice-secondary voice-full" onClick={() => void resumeRecording()}>Retomar gravação</button>}
     {!connected && !state.processing && !connecting.current && <button className="voice-secondary voice-full" onClick={() => void startVoice(stage!)}>Reconectar à sala</button>}
-    {state.deadline && !state.processing && <><button className="voice-full" disabled={busy || seconds === 0} onClick={() => void finish()}>Concluir resposta</button><p className="voice-help">{stage === 2 ? 'Escreva até duas frases em inglês.' : 'Você também pode dizer “terminei” para avançar.'}</p></>}
+    {state.deadline && !state.processing && <><button className="voice-full" disabled={busy} onClick={() => void finish()}>{seconds === 0 ? 'Tentar enviar novamente' : 'Concluir resposta'}</button><p className="voice-help">{stage === 2 ? 'Escreva até duas frases em inglês.' : 'Você também pode dizer “terminei” para avançar.'}</p></>}
   </VoicePanel></VoiceRoom>;
 }

@@ -3,14 +3,15 @@
 import { type ReactNode, type RefObject } from 'react';
 import { SphinxAvatar } from './sphinx-avatar';
 import type { VoiceConversation } from '@elevenlabs/client';
+import type { MouthCue } from '../../lib/sphinx-motion';
 
-export function VoiceRoom({ children, conversation, speaking = false, live = false }: {
-  children: ReactNode; conversation?: RefObject<VoiceConversation | null>; speaking?: boolean; live?: boolean;
+export function VoiceRoom({ children, conversation, mouth, speaking = false, live = false }: {
+  children: ReactNode; conversation?: RefObject<VoiceConversation | null>; speaking?: boolean; live?: boolean; mouth?: RefObject<MouthCue[]>;
 }) {
   return <main className={'voice-room' + (live ? ' voice-room-live' : '')}>
     <h1 className="voice-sr-only">Sala de entrevista com recrutadora IA</h1>
-    <div className="voice-orb-space">
-      <SphinxAvatar conversation={conversation} speaking={speaking} />
+    <div className="voice-backdrop">
+      <SphinxAvatar conversation={conversation} speaking={speaking} mouth={mouth} />
     </div>
     <section className="voice-panel-wrap">{children}</section>
   </main>;
