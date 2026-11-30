@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Conversation, type VoiceConversation } from '@elevenlabs/client';
 import { sentenceCount, STAGES, type CandidateState } from '../../lib/shared';
 import { LiveRecorder } from '../../lib/live-recorder';
+import { MicrophoneIcon, VoicePanel, VoiceRoom } from './voice-room';
 
 type SavedMessage = { stage: number; segment: string; event: number; text: string; role: 'user' | 'agent' };
 
@@ -11,6 +12,8 @@ export function LiveInterview() {
   const [key, setKey] = useState('');
   const [state, setState] = useState<CandidateState>();
   const [email, setEmail] = useState('');
+  const [setup, setSetup] = useState<'cookies' | 'permission' | 'contact'>('cookies');
+  const [requestingMic, setRequestingMic] = useState(false);
   const [consent, setConsent] = useState(false);
   const [audioConsent, setAudioConsent] = useState(false);
   const consentId = useRef<string | null>(null);
@@ -74,6 +77,7 @@ export function LiveInterview() {
 
   useEffect(() => {
     alive.current = true;
+    try { if (sessionStorage.getItem('career-cookie-choice')) setSetup('permission'); } catch {}
     const invite = location.hash.slice(1);
     if (!/^[A-Za-z0-9_-]{43}$/.test(invite)) {
       setError('Abra o link completo do convite.');
@@ -275,6 +279,30 @@ export function LiveInterview() {
     }
   }
 
+  function chooseCookies(choice: 'essential' | 'all') {
+    try { sessionStorage.setItem('career-cookie-choice', choice); } catch {}
+    setError('');
+    setSetup('permission');
+  }
+
+  async function allowMicrophone() {
+    setRequestingMic(true);
+    setError('');
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+      stream.getTracks().forEach(track => track.stop());
+      setSetup('contact');
+    } catch (reason) {
+      const name = reason instanceof DOMException ? reason.name : '';
+      setError(name === 'NotAllowedError' || name === 'SecurityError'
+        ? 'O acesso ao microfone foi bloqueado. Permita o acesso nas configurações do navegador e tente novamente.'
+        : name === 'NotFoundError' ? 'Nenhum microfone encontrado. Conecte um microfone e tente novamente.'
+        : name === 'NotReadableError' ? 'O microfone está indisponível. Verifique se outro aplicativo está usando o dispositivo.'
+        : 'Não foi possível acessar o microfone. Verifique as permissões e tente novamente.');
+    } finally { setRequestingMic(false); }
+  }
+
   async function enter() {
     stopMicTest();
     setBusy(true);
@@ -350,47 +378,56 @@ export function LiveInterview() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, stage]);
 
-  if (!state) return <main className="frame narrow journey"><section className="card"><h1>Sala de entrevista</h1><p role="status">{error || 'Preparando sua sala…'}</p></section></main>;
-  if (state.status === 'pending') return <main className="frame narrow journey"><section className="card">
-    <div className="eyebrow">0xAI Career vetting system</div><h1>Entre na sala</h1>
+  if (!state) return <VoiceRoom><VoicePanel eyebrow="0xAI Career" title="Sala de entrevista"><p role="status">{error || 'Preparando sua sala…'}</p></VoicePanel></VoiceRoom>;
+
+  if (state.status === 'pending' && setup === 'cookies') return <VoiceRoom><VoicePanel eyebrow="Privacidade primeiro" title="Uma conversa, com privacidade.">
+    <p>Esta sala usa cookies essenciais para manter sua entrevista segura. Não usamos cookies opcionais de publicidade ou rastreamento nesta experiência. Sua escolha vale nesta aba.</p>
+    <div className="voice-actions"><button className="voice-secondary" onClick={() => chooseCookies('essential')}>Só os necessários</button><button onClick={() => chooseCookies('all')}>Aceitar e continuar</button></div>
+  </VoicePanel></VoiceRoom>;
+
+  if (state.status === 'pending' && setup === 'permission') return <VoiceRoom><VoicePanel eyebrow="Antes de começarmos" title={error ? 'Precisamos do seu microfone.' : 'Podemos ouvir você?'}>
+    <p>{requestingMic ? 'Confirme a permissão na janela do navegador. Estamos aguardando sua escolha.' : 'Permita o acesso ao microfone para conversar com a entrevistadora. Suas respostas de voz serão gravadas e armazenadas para revisão.'}</p>
+    {error && <p className="voice-notice" role="alert">{error}</p>}
+    <button className="voice-full" disabled={requestingMic} onClick={() => void allowMicrophone()}><MicrophoneIcon />{requestingMic ? 'Aguardando permissão…' : error ? 'Tentar novamente' : 'Permitir microfone'}</button>
+  </VoicePanel></VoiceRoom>;
+
+  if (state.status === 'pending') return <VoiceRoom><VoicePanel eyebrow="Sua entrevista" title="Entre na sala.">
     <p>Converse com a entrevistadora por voz. Você terá 90 segundos para cada etapa de um caso fictício.</p>
-    <label className="field">Seu e-mail para contato<input type="email" value={email} onChange={event => setEmail(event.target.value)} maxLength={254} placeholder="voce@exemplo.com" /></label>
-    <div className="microphone"><div><h2>Microfone</h2><p>Fale algumas palavras e confira o nível.</p></div>
-      <button className="secondary" type="button" onClick={() => micTest ? stopMicTest() : void testMic()}>{micTest ? 'Encerrar teste' : 'Testar microfone'}</button>
-      {micTest && <meter aria-label="Nível do microfone" min={0} max={100} value={micLevel} />}
-    </div>
-    <div className="privacy"><h2>Suas respostas</h2><p>O responsável pela vaga terá acesso ao seu e-mail, às respostas, às gravações de áudio e às transcrições. As gravações ficam armazenadas para revisão. A ElevenLabs processa a voz e armazena as transcrições conforme as configurações da conta. A OpenAI prepara a avaliação sugerida. A decisão final é humana.</p>
-      <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Li e concordo em iniciar a entrevista.</label></div>
-    {error && <p className="notice" role="alert">{error}</p>}
-    <button disabled={busy || !consent || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())} onClick={() => void enter()}>{busy ? 'Entrando…' : 'Entrar na sala'}</button>
-  </section></main>;
-  if (state.status !== 'active') return <main className="frame narrow journey"><section className="card hero"><h1>{state.status === 'completed' ? 'Entrevista concluída' : 'Entrevista indisponível'}</h1><p>{state.status === 'completed' ? 'Suas respostas foram registradas. Obrigado por participar.' : 'Entre em contato com o responsável pela vaga.'}</p></section></main>;
+    <label className="voice-field">Seu e-mail para contato<input type="email" value={email} onChange={event => setEmail(event.target.value)} maxLength={254} placeholder="voce@exemplo.com" /></label>
+    <p>O responsável pela vaga terá acesso ao seu e-mail, às respostas, gravações e transcrições. A ElevenLabs processa a voz e armazena as transcrições conforme as configurações da conta. A OpenAI prepara a avaliação sugerida; a decisão final é humana.</p>
+    <label className="voice-consent"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Li e concordo em iniciar a entrevista.</label>
+    <button className="voice-secondary voice-full" type="button" onClick={() => micTest ? stopMicTest() : void testMic()}>{micTest ? 'Encerrar teste de microfone' : 'Testar microfone'}</button>
+    {micTest && <meter className="voice-meter" aria-label="Nível do microfone" min={0} max={100} value={micLevel} />}
+    {error && <p className="voice-notice" role="alert">{error}</p>}
+    <button className="voice-full" disabled={busy || !consent || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())} onClick={() => void enter()}>{busy ? 'Entrando…' : 'Entrar na sala'}</button>
+  </VoicePanel></VoiceRoom>;
 
-  if (!audioConsent) return <main className="frame narrow journey"><section className="card">
-    <h1>Gravação das respostas</h1>
+  if (state.status !== 'active') return <VoiceRoom><VoicePanel eyebrow="0xAI Career" title={state.status === 'completed' ? 'Entrevista concluída.' : 'Entrevista indisponível.'}>
+    <p>{state.status === 'completed' ? 'Suas respostas foram registradas. Obrigado por participar.' : 'Entre em contato com o responsável pela vaga.'}</p>
+  </VoicePanel></VoiceRoom>;
+
+  if (!audioConsent) return <VoiceRoom><VoicePanel eyebrow="Antes de continuarmos" title="Gravação das respostas.">
     <p>Suas respostas por voz serão gravadas e armazenadas para revisão pelo responsável pela vaga. A ElevenLabs processa a voz e a OpenAI prepara a avaliação sugerida.</p>
-    <button onClick={() => state.id && acceptAudio(state.id)}>Concordar e continuar</button>
-  </section></main>;
+    <button className="voice-full" onClick={() => state.id && acceptAudio(state.id)}>Concordar e continuar</button>
+  </VoicePanel></VoiceRoom>;
 
-  return <main className="frame narrow journey">
-    <nav className="progress" aria-label="Progresso">{STAGES.map((label, index) => <span key={label} aria-current={index + 1 === stage ? 'step' : undefined} className={index + 1 <= (stage || 0) ? 'reached' : ''}>{index + 1}<span>{label}</span></span>)}</nav>
-    <section className="card interview-card">
-      <div className="turn-heading"><div><div className="eyebrow">Etapa {stage} de 3</div><h1>{STAGES[(stage || 1) - 1]}</h1></div><div className="timer">{seconds === null ? '1:30' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')}</div></div>
-      <div className="voice-presence"><div className={'voice-orb' + (speaking ? ' speaking' : '')}>✦</div><strong>{state.processing ? 'Preparando a próxima etapa' : connected ? speaking ? 'Entrevistadora falando' : 'Ouvindo você' : 'Conectando à sala'}</strong></div>
-      {state.messages && <div className="slack">{state.messages.map((item,index)=><div key={item}><strong>{index ? 'Atualização' : 'Mensagem inicial'}</strong><p lang="en">{item}</p></div>)}</div>}
-      {stage === 2 && state.deadline && !state.processing && <label className="field">Sua resposta em inglês<textarea value={draft} maxLength={600} rows={4} onChange={event => {
-        const value = event.target.value;
-        if (sentenceCount(value) > 2) { setError('Use até duas frases em inglês.'); return; }
-        setError('');
-        revision.current = Math.max(Date.now(), revision.current + 1);
-        draftRef.current = value;
-        setDraft(value);
-        if (state.id) try { localStorage.setItem('career-draft:' + state.id, JSON.stringify({ text: value, revision: revision.current })); } catch {}
-      }} /></label>}
-      {error && <p className="notice" role="alert">{error}</p>}
-      {recordingError && seconds !== 0 && <button className="secondary" onClick={() => void resumeRecording()}>Retomar gravação</button>}
-      {!connected && !state.processing && !connecting.current && <button className="secondary" onClick={() => void startVoice(stage!)}>Reconectar à sala</button>}
-      {state.deadline && !state.processing && <div className="actions"><button disabled={busy || seconds === 0} onClick={() => void finish()}>Concluir resposta</button><p className="muted">{stage === 2 ? 'Escreva até duas frases em inglês.' : 'Você também pode dizer “terminei” para avançar.'}</p></div>}
-    </section>
-  </main>;
+  const voiceStatus = state.processing ? 'Preparando a próxima etapa' : connected ? speaking ? 'Entrevistadora falando' : stage === 2 ? 'Escreva sua resposta' : 'Ouvindo você' : 'Conectando à sala';
+  return <VoiceRoom live speaking={speaking} conversation={conversation}><VoicePanel eyebrow={'Etapa ' + stage + ' de 3'} title={STAGES[(stage || 1) - 1]}>
+    <div className="voice-progress"><span>{stage === 2 ? 'Resposta por escrito' : 'Conversa por voz'}</span><strong aria-label="Tempo restante">{seconds === null ? '1:30' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')}</strong></div>
+    <div className="voice-status" role="status">{voiceStatus}</div>
+    {state.messages && <div className="voice-slack">{state.messages.map((item,index)=><div key={item}><strong>{index ? 'Atualização' : 'Mensagem inicial'}</strong><p lang="en">{item}</p></div>)}</div>}
+    {stage === 2 && state.deadline && !state.processing && <label className="voice-field">Sua resposta em inglês<textarea value={draft} maxLength={600} rows={4} onChange={event => {
+      const value = event.target.value;
+      if (sentenceCount(value) > 2) { setError('Use até duas frases em inglês.'); return; }
+      setError('');
+      revision.current = Math.max(Date.now(), revision.current + 1);
+      draftRef.current = value;
+      setDraft(value);
+      if (state.id) try { localStorage.setItem('career-draft:' + state.id, JSON.stringify({ text: value, revision: revision.current })); } catch {}
+    }} /></label>}
+    {error && <p className="voice-notice" role="alert">{error}</p>}
+    {recordingError && seconds !== 0 && <button className="voice-secondary voice-full" onClick={() => void resumeRecording()}>Retomar gravação</button>}
+    {!connected && !state.processing && !connecting.current && <button className="voice-secondary voice-full" onClick={() => void startVoice(stage!)}>Reconectar à sala</button>}
+    {state.deadline && !state.processing && <><button className="voice-full" disabled={busy || seconds === 0} onClick={() => void finish()}>Concluir resposta</button><p className="voice-help">{stage === 2 ? 'Escreva até duas frases em inglês.' : 'Você também pode dizer “terminei” para avançar.'}</p></>}
+  </VoicePanel></VoiceRoom>;
 }
