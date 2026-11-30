@@ -11,6 +11,8 @@ export function LiveInterview() {
   const [state, setState] = useState<CandidateState>();
   const [email, setEmail] = useState('');
   const [consent, setConsent] = useState(false);
+  const [micTest, setMicTest] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -18,6 +20,7 @@ export function LiveInterview() {
   const [now, setNow] = useState(Date.now());
   const [draft, setDraft] = useState('');
   const current = useRef<CandidateState>(undefined);
+  const micCheck = useRef<{ stream: MediaStream; context: AudioContext; timer: number } | null>(null);
   const conversation = useRef<VoiceConversation>(null);
   const connecting = useRef(false);
   const finishing = useRef(false);
@@ -71,6 +74,7 @@ export function LiveInterview() {
     return () => {
       alive.current = false;
       window.clearInterval(timer);
+      stopMicTest();
       void conversation.current?.endSession();
     };
   }, []);
@@ -185,7 +189,46 @@ export function LiveInterview() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, stage, state?.processing]);
 
+  function stopMicTest() {
+    const check = micCheck.current;
+    if (!check) return;
+    micCheck.current = null;
+    window.clearInterval(check.timer);
+    check.stream.getTracks().forEach(track => track.stop());
+    void check.context.close().catch(() => {});
+    setMicTest(false);
+    setMicLevel(0);
+  }
+
+  async function testMic() {
+    stopMicTest();
+    setError('');
+    let stream: MediaStream | undefined;
+    let context: AudioContext | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      context = new AudioContext();
+      await context.resume();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const data = new Float32Array(analyser.fftSize);
+      const timer = window.setInterval(() => {
+        analyser.getFloatTimeDomainData(data);
+        const level = Math.sqrt(data.reduce((sum, value) => sum + value * value, 0) / data.length);
+        setMicLevel(Math.min(100, Math.round(level * 450)));
+      }, 100);
+      micCheck.current = { stream, context, timer };
+      setMicTest(true);
+    } catch {
+      stream?.getTracks().forEach(track => track.stop());
+      if (context) void context.close().catch(() => {});
+      setError('Não foi possível acessar o microfone. Confira a permissão do navegador.');
+    }
+  }
+
   async function enter() {
+    stopMicTest();
     setBusy(true);
     setError('');
     try {
@@ -249,6 +292,10 @@ export function LiveInterview() {
     <div className="eyebrow">0xAI Career vetting system</div><h1>Entre na sala</h1>
     <p>Converse com a entrevistadora por voz. Você terá 90 segundos para cada etapa de um caso fictício.</p>
     <label className="field">Seu e-mail para contato<input type="email" value={email} onChange={event => setEmail(event.target.value)} maxLength={254} placeholder="voce@exemplo.com" /></label>
+    <div className="microphone"><div><h2>Microfone</h2><p>Fale algumas palavras e confira o nível.</p></div>
+      <button className="secondary" type="button" onClick={() => micTest ? stopMicTest() : void testMic()}>{micTest ? 'Encerrar teste' : 'Testar microfone'}</button>
+      {micTest && <meter aria-label="Nível do microfone" min={0} max={100} value={micLevel} />}
+    </div>
     <div className="privacy"><h2>Suas respostas</h2><p>O responsável pela vaga terá acesso ao seu e-mail, às respostas e às transcrições. A ElevenLabs processa a voz e a OpenAI prepara a avaliação sugerida. A decisão final é humana.</p>
       <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Li e concordo em iniciar a entrevista.</label></div>
     {error && <p className="notice" role="alert">{error}</p>}
