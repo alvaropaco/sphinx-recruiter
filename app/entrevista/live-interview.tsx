@@ -143,7 +143,7 @@ export function LiveInterview() {
           queued.current.push({ stage: turn, segment, event: event_id, text: message.slice(0, 4000) });
           saveQueue();
           void drain().catch(() => setError('Reconectando para salvar sua resposta.'));
-          if (/\b(terminei|conclu[ií]|finalizei)\b/i.test(message)) {
+          if (/(?:^|[.!?]\s+)(?:(?:eu|j[aá])\s+)?(?:terminei|conclu[ií]|finalizei)(?:\s+(?:minha resposta|a resposta))?[.!\s]*$/i.test(message)) {
             window.setTimeout(() => void finish(), 700);
           }
         },
