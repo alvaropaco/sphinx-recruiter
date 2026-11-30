@@ -117,6 +117,9 @@ export function LiveInterview() {
       const instance = await Conversation.startSession({
         signedUrl: credentials.signedUrl,
         connectionType: 'websocket',
+        onConversationCreated: instance => {
+          if (!current.current?.deadline) instance.setMicMuted(true);
+        },
         overrides: {
           agent: {
             firstMessage: credentials.firstMessage,
@@ -129,7 +132,10 @@ export function LiveInterview() {
           setSpeaking(mode === 'speaking');
           if (mode === 'speaking') hasSpoken.current = true;
           if (mode === 'listening' && hasSpoken.current && !current.current?.deadline && current.current?.stage === turn) {
-            void request(key, 'begin', { stage: turn }).then(apply).catch(() => setError('Não foi possível iniciar o prazo. Reconecte para continuar.'));
+            void request(key, 'begin', { stage: turn }).then(next => {
+              apply(next);
+              conversation.current?.setMicMuted(false);
+            }).catch(() => setError('Não foi possível iniciar o prazo. Reconecte para continuar.'));
           }
         },
         onMessage: ({ role, message, event_id }) => {

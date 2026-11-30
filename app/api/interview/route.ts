@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { transaction } from '../../../lib/db';
+import { db, transaction } from '../../../lib/db';
+import { configuration } from '../../../lib/config';
 import { begin, claim, currentTurn, guideFor, recordEvent, speech, state, UPLOAD_GRACE_SECONDS } from '../../../lib/interviews';
 import { BROWSER_COOKIE, bodyJson, checkOrigin, cookie, failure, hash, HttpError, json, limitedBody, privateHeaders, token, tokenPattern } from '../../../lib/security';
 import { resolveInvite } from '../../../lib/public-invites';
@@ -127,17 +128,20 @@ export async function POST(request: NextRequest) {
       const interview = await guideFor(invite, browserHash);
       if (interview.status !== 'active' || interview.stage !== data.stage || !interview.browser_hash)
         throw new HttpError(409, 'etapa_indisponivel');
-      const turn = await currentTurn((await import('../../../lib/db')).db(), interview);
+      const turn = await currentTurn(db(), interview);
       if (turn.submitted_at) throw new HttpError(409, 'etapa_indisponivel');
-      const agentId = process.env.ELEVENLABS_AGENT_ID;
-      if (!agentId) throw new HttpError(503, 'servico_voz_indisponivel');
-      const response = await fetch('https://api.elevenlabs.io/v1/convai/conversation/get-signed-url?agent_id=' + encodeURIComponent(agentId), {
-        headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY! }, cache: 'no-store', signal: AbortSignal.timeout(12000),
-      });
-      if (!response.ok) throw new HttpError(503, 'servico_voz_indisponivel');
-      const signed = z.object({ signed_url: z.url() }).parse(await response.json());
+      let signedUrl = 'wss://example.test/voice';
+      if (!configuration().mock) {
+        const agentId = process.env.ELEVENLABS_AGENT_ID;
+        if (!agentId) throw new HttpError(503, 'servico_voz_indisponivel');
+        const response = await fetch('https://api.elevenlabs.io/v1/convai/conversation/get-signed-url?agent_id=' + encodeURIComponent(agentId), {
+          headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY! }, cache: 'no-store', signal: AbortSignal.timeout(12000),
+        });
+        if (!response.ok) throw new HttpError(503, 'servico_voz_indisponivel');
+        signedUrl = z.object({ signed_url: z.url() }).parse(await response.json()).signed_url;
+      }
       const introductory = data.stage === 1 ? [INTRO, turn.meeting_script, turn.question].filter(Boolean).join(' ') : turn.question;
-      return json({ signedUrl: signed.signed_url, firstMessage: turn.deadline
+      return json({ signedUrl, firstMessage: turn.deadline
         ? 'Estamos de volta. Continue sua resposta no tempo que resta.'
         : introductory });
     }
@@ -150,6 +154,10 @@ export async function POST(request: NextRequest) {
         const turn = await currentTurn(client, interview, true);
         if (!turn.deadline || turn.submitted_at || Date.now() >= turn.deadline.getTime() + UPLOAD_GRACE_SECONDS * 1000)
           throw new HttpError(409, 'etapa_indisponivel');
+        const prior = await client.query(
+          'SELECT 1 FROM live_transcripts WHERE interview_id=$1 AND stage=$2 AND segment=$3 AND event_id=$4',
+          [interview.id, data.stage, data.segment, data.event]);
+        if (prior.rowCount) return;
         const { rows: [budget] } = await client.query(
           'SELECT count(*)::int AS items,coalesce(sum(length(text)),0)::int AS size FROM live_transcripts WHERE interview_id=$1 AND stage=$2',
           [interview.id, data.stage]);

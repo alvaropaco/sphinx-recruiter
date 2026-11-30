@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { cp, mkdir } from 'node:fs/promises';
 import { once } from 'node:events';
 import { chromium, devices } from 'playwright';
@@ -158,6 +159,15 @@ try {
   assert.equal(startedA.status, 'active');
   assert.equal(startedB.status, 'active');
   assert.notEqual(startedA.id, startedB.id);
+  const voice = await candidate(sharedA, sharedToken, 'voice_session', { stage: 1 });
+  assert.equal(voice.signedUrl, 'wss://example.test/voice');
+  assert.ok(voice.firstMessage.includes((await row(startedA.id, 1)).meeting_script));
+  const begun = await candidate(sharedA, sharedToken, 'begin', { stage: 1 });
+  const event = { stage: 1, segment: randomUUID(), event: 1, text: 'Vou avisar a liderança sobre o caso.' };
+  await candidate(sharedA, sharedToken, 'voice_transcript', event);
+  await candidate(sharedA, sharedToken, 'voice_transcript', event);
+  assert.equal((await pool.query('SELECT count(*) FROM live_transcripts WHERE interview_id=$1', [startedA.id])).rows[0].count, '1');
+  assert.equal((await candidate(sharedA, sharedToken, 'begin', { stage: 1 })).deadline, begun.deadline);
   assert.equal((await (await admin.request.get(APP_URL + '/api/admin/invite?id=' + shared.id)).json()).link, shared.link);
   await sharedA.close();
   await sharedB.close();
