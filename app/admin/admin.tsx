@@ -16,6 +16,7 @@ type InterviewDetail = {
   evaluation: Record<string, { score: number; evidence: string; rationale: string }> | null;
   events: { stage: number; code: string; attempts: number; last_seen: string }[];
   agent_messages: { stage: number; text: string }[];
+  recordings: { stage: number; segment: string; started_at: string }[];
   turns: {
     stage: number; question: string; response: string | null; draft: string; messages: string[] | null;
     meeting_script: string | null; reference_source: string | null; reference_quote: string | null;
@@ -211,6 +212,10 @@ export function Admin() {
           </div>
           <div><h3>{turn.stage === 2 ? 'Resposta digitada' : 'Transcrição'}</h3>
             <p className="preserve" lang={turn.stage === 2 ? 'en' : undefined}>{turn.response || turn.draft || 'Sem resposta disponível.'}</p>
+            {detail.recordings.filter(recording => recording.stage === turn.stage).map((recording, index) => <div key={recording.segment}>
+              <h3>Áudio da resposta{detail.recordings.filter(item => item.stage === turn.stage).length > 1 ? ' · parte ' + (index + 1) : ''}</h3>
+              <audio controls preload="none" aria-label={'Áudio da resposta da etapa ' + turn.stage + ', parte ' + (index + 1)} src={'/api/admin/audio?id=' + encodeURIComponent(detail.id) + '&stage=' + turn.stage + '&segment=' + encodeURIComponent(recording.segment)} />
+            </div>)}
             <dl className="times">
               <div><dt>Início</dt><dd>{date(turn.opened_at)}</dd></div>
               <div><dt>Prazo</dt><dd>{date(turn.deadline)}</dd></div>

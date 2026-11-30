@@ -1,11 +1,12 @@
 import QRCode from 'qrcode';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { configuration } from '../../../../lib/config';
 import { db, transaction } from '../../../../lib/db';
 import { remainingScenarios } from '../../../../lib/interviews';
 import { ADMIN_COOKIE, bodyJson, checkOrigin, cookie, equivalent, failure, hash, HttpError, isAdmin, json, makeAdminSession, seal, token, unseal } from '../../../../lib/security';
 import { CRITERIA } from '../../../../lib/shared';
+import { wave } from '../../../../lib/worker';
 
 type Context = { params: Promise<{ action: string }> };
 const identifier = z.uuid();
@@ -59,17 +60,31 @@ export async function GET(request: NextRequest, context: Context) {
       return json({ interviews: results.rows, remaining, links: links.rows });
     }
     const id = requireId(request.nextUrl.searchParams.get('id'));
+    if (action === 'audio') {
+      const stage = Number(request.nextUrl.searchParams.get('stage'));
+      const segment = requireId(request.nextUrl.searchParams.get('segment'));
+      if (stage !== 1 && stage !== 3) throw new HttpError(400, 'dados_invalidos');
+      const { rows: [recording] } = await db().query<{ rate: number; audio: Buffer }>(
+        `SELECT min(sample_rate) AS rate,string_agg(bytes,''::bytea ORDER BY part) AS audio
+         FROM recorded_audio_chunks WHERE interview_id=$1 AND stage=$2 AND segment=$3 HAVING count(*)>0`, [id, stage, segment]);
+      if (!recording) throw new HttpError(404, 'audio_indisponivel');
+      return new NextResponse(new Uint8Array(wave(recording.audio, recording.rate)), { headers: {
+        'Content-Type': 'audio/wav', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': 'inline; filename="resposta.wav"',
+      } });
+    }
     if (action === 'detail') {
-      const [details, turns, events, agentMessages] = await Promise.all([
+      const [details, turns, events, agentMessages, recordings] = await Promise.all([
         db().query(`SELECT id,candidate_name,candidate_email,profile,stage,status,created_at,expires_at,completed_at,evaluation,reviewer_scores,reviewer_notes,
           invite_secret IS NOT NULL AND (expires_at IS NULL OR expires_at>now()) AS can_share FROM interviews WHERE id=$1`, [id]),
         db().query(`SELECT stage,question,messages,meeting_script,opened_at,deadline,submitted_at,completion_reason,
           reference_source,reference_quote,response,draft FROM turns WHERE interview_id=$1 ORDER BY stage`, [id]),
         db().query('SELECT stage,code,attempts,last_seen FROM technical_events WHERE interview_id=$1 ORDER BY last_seen DESC', [id]),
         db().query("SELECT stage,text FROM live_transcripts WHERE interview_id=$1 AND role='agent' ORDER BY created_at,segment,event_id", [id]),
+        db().query('SELECT stage,segment,min(created_at) AS started_at FROM recorded_audio_chunks WHERE interview_id=$1 GROUP BY stage,segment ORDER BY min(created_at)', [id]),
       ]);
       if (!details.rowCount) throw new HttpError(404, 'sessao_indisponivel');
-      return json({ ...details.rows[0], turns: turns.rows, events: events.rows, agent_messages: agentMessages.rows });
+      return json({ ...details.rows[0], turns: turns.rows, events: events.rows, agent_messages: agentMessages.rows, recordings: recordings.rows });
     }
     if (action === 'invite') {
       const { rows: [row] } = await db().query(

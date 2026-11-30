@@ -5,7 +5,7 @@ import { evaluate, findDecision, generateAnchor, ProviderError, transcribe } fro
 import { getScenario, type Scenario } from './scenarios';
 import type { Interview, Turn } from './rows';
 
-function wave(bytes: Buffer, sampleRate: number) {
+export function wave(bytes: Buffer, sampleRate: number) {
   const header = Buffer.alloc(44);
   header.write('RIFF', 0);
   header.writeUInt32LE(36 + bytes.length, 4);
@@ -37,13 +37,27 @@ async function oralResponse(client: PoolClient, turn: Turn, scenario: Scenario) 
        DELETE FROM audio_chunks WHERE interview_id=$1 AND stage=$2 AND segment=$3`,
       [...key, segment.segment, segment.at, result]);
   }
+  // Retained recordings provide an independent source if live recognition drops speech.
+  // Each segment is transcribed once; the original audio remains available to reviewers.
+  const recordings = await client.query<{ segment: string; at: Date; rate: number; audio: Buffer }>(
+    `SELECT r.segment,min(r.created_at) AS at,min(r.sample_rate) AS rate,string_agg(r.bytes,''::bytea ORDER BY r.part) AS audio
+     FROM recorded_audio_chunks r WHERE r.interview_id=$1 AND r.stage=$2
+     AND NOT EXISTS (SELECT 1 FROM audio_transcripts t WHERE t.interview_id=r.interview_id AND t.stage=r.stage AND t.segment=r.segment)
+     GROUP BY r.segment ORDER BY min(r.created_at)`, key);
+  for (const segment of recordings.rows) {
+    const result = await transcribe(wave(segment.audio, segment.rate), turn.stage, scenario);
+    await client.query(`INSERT INTO audio_transcripts(interview_id,stage,segment,segment_time,transcript)
+      VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, [...key, segment.segment, segment.at, result]);
+  }
+  const { rows: [retained] } = await client.query<{ present: boolean }>(
+    'SELECT EXISTS(SELECT 1 FROM recorded_audio_chunks WHERE interview_id=$1 AND stage=$2) AS present', key);
   const transcripts = await client.query<{ transcript: string }>(
     `SELECT transcript FROM (
        SELECT transcript, segment_time AS at, segment::text AS part FROM audio_transcripts WHERE interview_id=$1 AND stage=$2
        UNION ALL
        SELECT text AS transcript, created_at AS at, segment::text || ':' || lpad(event_id::text, 20, '0') AS part
-       FROM live_transcripts WHERE interview_id=$1 AND stage=$2 AND role='user'
-     ) entries ORDER BY at, part`, key);
+       FROM live_transcripts WHERE interview_id=$1 AND stage=$2 AND role='user' AND NOT $3
+     ) entries ORDER BY at, part`, [...key, retained.present]);
   const response = transcripts.rows.map(row => row.transcript).filter(Boolean).join(' ').slice(0, 24000);
   if (!response) await recordEvent(client, turn.interview_id, turn.stage, 'sem_transcricao');
   return response;

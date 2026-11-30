@@ -80,6 +80,7 @@ async function upload(request: NextRequest) {
   const resolved = await resolveInvite(invite, secret);
   const bytes = await limitedBody(request, 400_000);
   if (bytes.length < 2 || bytes.length % 2) throw new HttpError(400, 'dados_invalidos');
+  const table = request.headers.get('x-recording') === 'retained' ? 'recorded_audio_chunks' : 'audio_chunks';
   const accepted = await transaction(async client => {
     const interview = await guideFor(resolved, hash(secret), client, true);
     if (interview.status !== 'active' || interview.stage !== stage) return false;
@@ -90,13 +91,13 @@ async function upload(request: NextRequest) {
          coalesce(bool_or(segment=$3 AND part=$4),false) AS duplicate,
          coalesce(bool_or(segment=$3),false) AS known,
          coalesce(bool_or(segment=$3 AND sample_rate<>$5),false) AS wrong_rate
-       FROM audio_chunks WHERE interview_id=$1 AND stage=$2`, [interview.id, stage, segment, part, rate]);
+       FROM ${table} WHERE interview_id=$1 AND stage=$2`, [interview.id, stage, segment, part, rate]);
     if (budget.duplicate) return true;
     if (budget.total + bytes.length > 22_000_000 || (budget.segments >= 12 && !budget.known) || budget.wrong_rate) {
       throw new HttpError(413, 'limite_audio');
     }
     await client.query(
-      'INSERT INTO audio_chunks(interview_id,stage,segment,part,sample_rate,bytes) VALUES ($1,$2,$3,$4,$5,$6)',
+      `INSERT INTO ${table}(interview_id,stage,segment,part,sample_rate,bytes) VALUES ($1,$2,$3,$4,$5,$6)`,
       [interview.id, stage, segment, part, rate, bytes]);
     return true;
   });

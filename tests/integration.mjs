@@ -170,6 +170,32 @@ try {
   await candidate(sharedA, sharedToken, 'voice_transcript', event);
   assert.equal((await pool.query("SELECT count(*) FROM live_transcripts WHERE interview_id=$1 AND role='user'", [startedA.id])).rows[0].count, '1');
   assert.equal((await candidate(sharedA, sharedToken, 'begin', { stage: 1 })).deadline, begun.deadline);
+  // Recording upload is idempotent, private, playable as WAV, and survives transcription.
+  const audioSegment = randomUUID();
+  const pcm = Buffer.from([0, 0, 1, 0, 255, 255, 0, 0]);
+  const headers = { Origin: APP_URL, 'Content-Type': 'application/octet-stream', 'X-Recording': 'retained',
+    'X-Interview': sharedToken, 'X-Stage': '1', 'X-Segment': audioSegment, 'X-Part': '0', 'X-Sample-Rate': '16000' };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const upload = await sharedA.request.post(APP_URL + '/api/interview', { data: pcm, headers });
+    assert.equal(upload.status(), 200);
+    assert.equal((await upload.json()).accepted, true);
+  }
+  const audioUrl = APP_URL + '/api/admin/audio?id=' + startedA.id + '&stage=1&segment=' + audioSegment;
+  assert.equal((await outsider.request.get(audioUrl)).status(), 401);
+  const playback = await admin.request.get(audioUrl);
+  assert.equal(playback.status(), 200);
+  assert.equal(playback.headers()['content-type'], 'audio/wav');
+  const wav = await playback.body();
+  assert.equal(wav.subarray(0, 4).toString(), 'RIFF');
+  assert.deepEqual(wav.subarray(44), pcm);
+  const audioDetail = await (await admin.request.get(APP_URL + '/api/admin/detail?id=' + startedA.id)).json();
+  assert.equal(audioDetail.recordings.length, 1);
+  await candidate(sharedA, sharedToken, 'finish', { stage: 1 });
+  await waitFor(async () => (await row(startedA.id, 1)).processed_at);
+  assert.ok((await row(startedA.id, 1)).response.length > 0);
+  assert.equal((await pool.query('SELECT count(*) FROM recorded_audio_chunks WHERE interview_id=$1', [startedA.id])).rows[0].count, '1');
+  assert.equal((await admin.request.get(audioUrl)).status(), 200);
+
   assert.equal((await (await admin.request.get(APP_URL + '/api/admin/invite?id=' + shared.id)).json()).link, shared.link);
   await sharedA.close();
   await sharedB.close();

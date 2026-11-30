@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Conversation, type VoiceConversation } from '@elevenlabs/client';
 import { sentenceCount, STAGES, type CandidateState } from '../../lib/shared';
+import { LiveRecorder } from '../../lib/live-recorder';
 
 type SavedMessage = { stage: number; segment: string; event: number; text: string; role: 'user' | 'agent' };
 
@@ -11,11 +12,14 @@ export function LiveInterview() {
   const [state, setState] = useState<CandidateState>();
   const [email, setEmail] = useState('');
   const [consent, setConsent] = useState(false);
+  const [audioConsent, setAudioConsent] = useState(false);
+  const consentId = useRef<string | null>(null);
   const [micTest, setMicTest] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [recordingError, setRecordingError] = useState(false);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const [draft, setDraft] = useState('');
@@ -28,6 +32,8 @@ export function LiveInterview() {
   const draining = useRef<Promise<void> | null>(null);
   const timeOffset = useRef(0);
   const hasSpoken = useRef(false);
+  const recorder = useRef<LiveRecorder | null>(null);
+  const startingRecording = useRef<Promise<void> | null>(null);
   const alive = useRef(true);
   const revision = useRef(0);
   const draftRef = useRef('');
@@ -44,6 +50,11 @@ export function LiveInterview() {
   }
 
   function apply(next: CandidateState) {
+    if (next.id && consentId.current !== next.id) {
+      consentId.current = next.id;
+      try { setAudioConsent(localStorage.getItem('career-audio-consent:' + next.id) === 'yes'); }
+      catch { setAudioConsent(false); }
+    }
     timeOffset.current = next.now - Date.now();
     setNow(next.now);
     if (current.current?.stage !== next.stage) {
@@ -75,6 +86,7 @@ export function LiveInterview() {
       alive.current = false;
       window.clearInterval(timer);
       stopMicTest();
+      void recorder.current?.stop().catch(() => {});
       void conversation.current?.endSession();
     };
   }, []);
@@ -136,8 +148,9 @@ export function LiveInterview() {
           setSpeaking(mode === 'speaking');
           if (mode === 'speaking') hasSpoken.current = true;
           if (mode === 'listening' && hasSpoken.current && !current.current?.deadline && current.current?.stage === turn) {
-            void request(key, 'begin', { stage: turn }).then(next => {
+            void request(key, 'begin', { stage: turn }).then(async next => {
               apply(next);
+              if (turn !== 2) await startRecording(next);
               conversation.current?.setMicMuted(false);
             }).catch(() => setError('Não foi possível iniciar o prazo. Reconecte para continuar.'));
           }
@@ -167,12 +180,46 @@ export function LiveInterview() {
       }
       conversation.current = instance as VoiceConversation;
       setConnected(true);
+      if (turn !== 2 && current.current?.deadline) await startRecording(current.current);
       void drain().catch(() => setError('Reconectando para salvar sua resposta.'));
     } catch {
       setError('Não foi possível conectar à sala de voz. Verifique o microfone e tente novamente.');
     } finally {
       connecting.current = false;
     }
+  }
+
+  async function startRecording(next: CandidateState) {
+    if (startingRecording.current) return startingRecording.current;
+    if (recorder.current || !next.id || !next.stage || !next.deadline || next.stage === 2) return;
+    const capture = new LiveRecorder(key, next.id, next.stage, next.deadline, timeOffset.current, message => {
+      setRecordingError(true);
+      setError(message);
+      void request(key, 'issue', { stage: next.stage, issue: 'gravacao' }).catch(() => {});
+    });
+    startingRecording.current = (async () => {
+      try {
+        await capture.start();
+        if (!alive.current || current.current?.stage !== next.stage || current.current?.processing) {
+          await capture.stop();
+          return;
+        }
+        recorder.current = capture;
+        setRecordingError(false);
+      } catch {
+        setRecordingError(true);
+        setError('Não foi possível gravar sua resposta. Verifique o microfone e tente retomar a gravação.');
+        void request(key, 'issue', { stage: next.stage, issue: 'gravacao' }).catch(() => {});
+      }
+    })();
+    try { await startingRecording.current; } finally { startingRecording.current = null; }
+  }
+
+  async function resumeRecording() {
+    const old = recorder.current;
+    recorder.current = null;
+    if (old) await old.stop().catch(() => {});
+    if (current.current) await startRecording(current.current);
   }
 
   async function leaveVoice() {
@@ -184,11 +231,11 @@ export function LiveInterview() {
   }
 
   useEffect(() => {
-    if (!key || !stage || state?.processing || conversation.current || connecting.current) return;
+    if (!key || !stage || !audioConsent || state?.processing || conversation.current || connecting.current) return;
     void startVoice(stage);
     // A new stage starts its own voice interaction.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, stage, state?.processing]);
+  }, [key, stage, audioConsent, state?.processing]);
 
   function stopMicTest() {
     const check = micCheck.current;
@@ -237,8 +284,15 @@ export function LiveInterview() {
       media.getTracks().forEach(track => track.stop());
       const next = await request(key, 'claim', { email: email.trim() });
       apply(next);
+      acceptAudio(next.id);
     } catch { setError('Não foi possível entrar. Verifique o microfone e a conexão.'); }
     finally { setBusy(false); }
+  }
+
+  function acceptAudio(id: string) {
+    consentId.current = id;
+    try { localStorage.setItem('career-audio-consent:' + id, 'yes'); } catch {}
+    setAudioConsent(true);
   }
 
   async function finish() {
@@ -248,6 +302,13 @@ export function LiveInterview() {
     setBusy(true);
     try {
       await drain();
+      if (startingRecording.current) await startingRecording.current;
+      if (snapshot.stage !== 2 && !recorder.current) throw new Error('gravacao');
+      if (snapshot.stage !== 2 && recorder.current) {
+        const capture = recorder.current;
+        await capture.stop();
+        recorder.current = null;
+      }
       const data = snapshot.stage === 2 ? { stage: 2, text: draftRef.current, revision: revision.current } : { stage: snapshot.stage };
       const next = await request(key, 'finish', data);
       await leaveVoice();
@@ -255,7 +316,7 @@ export function LiveInterview() {
         try { localStorage.removeItem('career-draft:' + snapshot.id); } catch {}
       }
       apply(next);
-    } catch { setError('Sua resposta ainda está neste dispositivo. Reconecte para enviá-la.'); }
+    } catch { setError('Não foi possível salvar toda a resposta. Verifique o microfone e a conexão e tente novamente.'); }
     finally { finishing.current = false; setBusy(false); }
   }
 
@@ -283,6 +344,7 @@ export function LiveInterview() {
   useEffect(() => {
     const retry = window.setInterval(() => {
       if (queued.current.length && navigator.onLine) void drain().catch(() => {});
+      if (recorder.current && navigator.onLine) void recorder.current.flush().catch(() => {});
     }, 5000);
     return () => window.clearInterval(retry);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -297,12 +359,18 @@ export function LiveInterview() {
       <button className="secondary" type="button" onClick={() => micTest ? stopMicTest() : void testMic()}>{micTest ? 'Encerrar teste' : 'Testar microfone'}</button>
       {micTest && <meter aria-label="Nível do microfone" min={0} max={100} value={micLevel} />}
     </div>
-    <div className="privacy"><h2>Suas respostas</h2><p>O responsável pela vaga terá acesso ao seu e-mail, às respostas e às transcrições. A ElevenLabs processa a voz e armazena as transcrições conforme as configurações da conta. A OpenAI prepara a avaliação sugerida. A decisão final é humana.</p>
+    <div className="privacy"><h2>Suas respostas</h2><p>O responsável pela vaga terá acesso ao seu e-mail, às respostas, às gravações de áudio e às transcrições. As gravações ficam armazenadas para revisão. A ElevenLabs processa a voz e armazena as transcrições conforme as configurações da conta. A OpenAI prepara a avaliação sugerida. A decisão final é humana.</p>
       <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Li e concordo em iniciar a entrevista.</label></div>
     {error && <p className="notice" role="alert">{error}</p>}
     <button disabled={busy || !consent || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())} onClick={() => void enter()}>{busy ? 'Entrando…' : 'Entrar na sala'}</button>
   </section></main>;
   if (state.status !== 'active') return <main className="frame narrow journey"><section className="card hero"><h1>{state.status === 'completed' ? 'Entrevista concluída' : 'Entrevista indisponível'}</h1><p>{state.status === 'completed' ? 'Suas respostas foram registradas. Obrigado por participar.' : 'Entre em contato com o responsável pela vaga.'}</p></section></main>;
+
+  if (!audioConsent) return <main className="frame narrow journey"><section className="card">
+    <h1>Gravação das respostas</h1>
+    <p>Suas respostas por voz serão gravadas e armazenadas para revisão pelo responsável pela vaga. A ElevenLabs processa a voz e a OpenAI prepara a avaliação sugerida.</p>
+    <button onClick={() => state.id && acceptAudio(state.id)}>Concordar e continuar</button>
+  </section></main>;
 
   return <main className="frame narrow journey">
     <nav className="progress" aria-label="Progresso">{STAGES.map((label, index) => <span key={label} aria-current={index + 1 === stage ? 'step' : undefined} className={index + 1 <= (stage || 0) ? 'reached' : ''}>{index + 1}<span>{label}</span></span>)}</nav>
@@ -320,6 +388,7 @@ export function LiveInterview() {
         if (state.id) try { localStorage.setItem('career-draft:' + state.id, JSON.stringify({ text: value, revision: revision.current })); } catch {}
       }} /></label>}
       {error && <p className="notice" role="alert">{error}</p>}
+      {recordingError && seconds !== 0 && <button className="secondary" onClick={() => void resumeRecording()}>Retomar gravação</button>}
       {!connected && !state.processing && !connecting.current && <button className="secondary" onClick={() => void startVoice(stage!)}>Reconectar à sala</button>}
       {state.deadline && !state.processing && <div className="actions"><button disabled={busy || seconds === 0} onClick={() => void finish()}>Concluir resposta</button><p className="muted">{stage === 2 ? 'Escreva até duas frases em inglês.' : 'Você também pode dizer “terminei” para avançar.'}</p></div>}
     </section>
