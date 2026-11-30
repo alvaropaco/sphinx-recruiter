@@ -297,7 +297,7 @@ export function LiveInterview() {
       <button className="secondary" type="button" onClick={() => micTest ? stopMicTest() : void testMic()}>{micTest ? 'Encerrar teste' : 'Testar microfone'}</button>
       {micTest && <meter aria-label="Nível do microfone" min={0} max={100} value={micLevel} />}
     </div>
-    <div className="privacy"><h2>Suas respostas</h2><p>O responsável pela vaga terá acesso ao seu e-mail, às respostas e às transcrições. A ElevenLabs processa a voz e a OpenAI prepara a avaliação sugerida. A decisão final é humana.</p>
+    <div className="privacy"><h2>Suas respostas</h2><p>O responsável pela vaga terá acesso ao seu e-mail, às respostas e às transcrições. A ElevenLabs processa a voz e armazena as transcrições conforme as configurações da conta. A OpenAI prepara a avaliação sugerida. A decisão final é humana.</p>
       <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Li e concordo em iniciar a entrevista.</label></div>
     {error && <p className="notice" role="alert">{error}</p>}
     <button disabled={busy || !consent || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())} onClick={() => void enter()}>{busy ? 'Entrando…' : 'Entrar na sala'}</button>
