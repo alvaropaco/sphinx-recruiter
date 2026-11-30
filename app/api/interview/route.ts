@@ -5,6 +5,7 @@ import { configuration } from '../../../lib/config';
 import { begin, claim, currentTurn, guideFor, recordEvent, speech, state, UPLOAD_GRACE_SECONDS } from '../../../lib/interviews';
 import { BROWSER_COOKIE, bodyJson, checkOrigin, cookie, failure, hash, HttpError, json, limitedBody, privateHeaders, token, tokenPattern } from '../../../lib/security';
 import { resolveInvite } from '../../../lib/public-invites';
+import { getScenario } from '../../../lib/scenarios';
 import { INTRO, sentenceCount } from '../../../lib/shared';
 
 export const runtime = 'nodejs';
@@ -142,7 +143,15 @@ export async function POST(request: NextRequest) {
         signedUrl = z.object({ signed_url: z.url() }).parse(await response.json()).signed_url;
       }
       const introductory = data.stage === 1 ? [INTRO, turn.meeting_script, turn.question].filter(Boolean).join(' ') : turn.question;
-      return json({ signedUrl, firstMessage: turn.deadline
+      const scenario = getScenario(interview.scenario_id);
+      const context = {
+        stage: data.stage,
+        meeting: scenario.meeting,
+        slack: data.stage >= 2 ? scenario.messages : undefined,
+        change: data.stage >= 3 ? scenario.change : undefined,
+        question: turn.question,
+      };
+      return json({ signedUrl, context, firstMessage: turn.deadline
         ? 'Estamos de volta. Continue sua resposta no tempo que resta.'
         : introductory });
     }
