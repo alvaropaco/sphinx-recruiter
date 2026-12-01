@@ -13,7 +13,7 @@ function object(properties: Schema) {
 const text = { type: 'string' };
 export class ProviderError extends Error {
   constructor(readonly provider: 'llm' | 'tts' | 'stt', readonly reason?: 'payment',
-    readonly failure?: number | 'timeout' | 'transport' | 'invalid_response') { super(provider); }
+    readonly failure?: number | 'timeout' | 'transport' | 'incomplete_response' | 'missing_output' | 'invalid_response') { super(provider); }
 }
 
 function providerFailure(error: unknown, provider: 'llm' | 'stt') {
@@ -24,13 +24,13 @@ function providerFailure(error: unknown, provider: 'llm' | 'stt') {
 }
 
 export async function structured<T>(model: string, system: string, data: unknown, schema: Schema,
-  validator: z.ZodType<T>, timeoutMs = 12_000) {
+  validator: z.ZodType<T>, { timeoutMs = 12_000, maxOutputTokens = 1600 } = {}) {
   try {
     const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
       headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model, store: false, max_output_tokens: 1600,
+        model, store: false, max_output_tokens: maxOutputTokens,
         instructions: system,
         input: JSON.stringify(data),
         text: { format: { type: 'json_schema', name: 'interview_result', strict: true, schema } },
@@ -38,9 +38,10 @@ export async function structured<T>(model: string, system: string, data: unknown
     });
     if (!response.ok) throw new ProviderError('llm', undefined, response.status);
     const output = await response.json();
-    if (output.status !== 'completed') throw new ProviderError('llm', undefined, 'invalid_response');
+    if (output.status !== 'completed') throw new ProviderError('llm', undefined, 'incomplete_response');
     const result = output.output?.flatMap((item: { content?: { type: string; text: string }[] }) => item.content || [])
       .find((item: { type: string }) => item.type === 'output_text');
+    if (typeof result?.text !== 'string') throw new ProviderError('llm', undefined, 'missing_output');
     return validator.parse(JSON.parse(result.text));
   } catch (error) {
     throw providerFailure(error, 'llm');
