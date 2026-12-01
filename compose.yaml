@@ -1,6 +1,7 @@
 services:
   migrate:
     build: .
+    restart: 'no'
     command: ['sh', '-c', 'node scripts/migrate.mjs && node scripts/provision-db.mjs']
     environment:
       MIGRATION_DATABASE_URL: postgres://sphinx:${POSTGRES_PASSWORD:-}@db:5432/sphinx
