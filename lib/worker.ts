@@ -1,5 +1,8 @@
-import type { PoolClient } from 'pg';
-import { db, transaction } from './db';
+import { wave } from './wave';
+import { expireConfigurableTurns } from './configurable-interviews';
+import { processConfigurableJobs } from './configurable-work';
+import { processRetention } from './interview-retention';
+import { db, transaction, tryInterviewJob, withCompany, workerCompanies } from './db';
 import { availabilityLock, interviewScenario, isNewQuestion, recordEvent, UPLOAD_GRACE_SECONDS } from './interviews';
 import { evaluateJob } from './job-providers';
 import { getRiddle } from './riddles';
@@ -7,24 +10,9 @@ import { evaluate, findDecision, generateAnchor, ProviderError, transcribe } fro
 import type { Scenario } from './scenarios';
 import type { Interview, Turn } from './rows';
 
-export function wave(bytes: Buffer, sampleRate: number) {
-  const header = Buffer.alloc(44);
-  header.write('RIFF', 0);
-  header.writeUInt32LE(36 + bytes.length, 4);
-  header.write('WAVEfmt ', 8);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(sampleRate * 2, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write('data', 36);
-  header.writeUInt32LE(bytes.length, 40);
-  return Buffer.concat([header, bytes]);
-}
+export { wave } from './wave';
 
-async function oralResponse(client: PoolClient, turn: Turn, scenario: Scenario) {
+async function oralResponse(client: ReturnType<typeof db>, turn: Turn, scenario: Scenario) {
   const key = [turn.interview_id, turn.stage];
   const { rows } = await client.query<{ segment: string; at: Date; rate: number; audio: Buffer }>(
     `SELECT segment,min(created_at) AS at,min(sample_rate) AS rate,string_agg(bytes,''::bytea ORDER BY part) AS audio
@@ -96,7 +84,7 @@ async function followup(interview: Interview, scenario: Scenario, priorTurns: Tu
   });
 }
 
-async function processInterview(client: PoolClient, id: string) {
+async function processInterview(client: ReturnType<typeof db>, id: string) {
   const { rows: [interview] } = await client.query<Interview>(
     "SELECT * FROM interviews WHERE id=$1 AND status='active' AND next_attempt<=now()", [id]);
   if (!interview) return;
@@ -150,30 +138,21 @@ export function startWorker() {
     if (running) return;
     running = true;
     try {
-      await db().query(
-        `UPDATE turns SET submitted_at=clock_timestamp(), completion_reason='timeout'
-         WHERE submitted_at IS NULL AND deadline+make_interval(secs=>$1)<=clock_timestamp()`,
-        [UPLOAD_GRACE_SECONDS]);
-      const { rows } = await db().query<{ id: string }>(
-        `SELECT i.id FROM interviews i JOIN turns t ON t.interview_id=i.id AND t.stage=i.stage
-         WHERE i.status='active' AND i.next_attempt<=now() AND t.submitted_at IS NOT NULL AND t.processed_at IS NULL
-         ORDER BY i.next_attempt LIMIT 3`);
-      await Promise.all(rows.map(async ({ id }) => {
-        const connection = await db().connect();
-        let acquired = false;
-        let destroy = false;
-        try {
-          const { rows: [lock] } = await connection.query('SELECT pg_try_advisory_lock(hashtextextended($1,1234501)) AS ok', [id]);
-          acquired = lock.ok;
-          if (acquired) await processInterview(connection, id);
-        } finally {
-          if (acquired) {
-            try { await connection.query('SELECT pg_advisory_unlock(hashtextextended($1,1234501))', [id]); }
-            catch { destroy = true; }
-          }
-          connection.release(destroy);
-        }
-      }));
+      for (const owner of await workerCompanies()) await withCompany(owner, async () => {
+        await db().query(
+          `UPDATE turns t SET submitted_at=clock_timestamp(), completion_reason='timeout'
+           FROM interviews i WHERE i.id=t.interview_id AND i.flow_version IN (1,2)
+           AND t.submitted_at IS NULL AND t.deadline+make_interval(secs=>$1)<=clock_timestamp()`,
+          [UPLOAD_GRACE_SECONDS]);
+        const { rows } = await db().query<{ id: string }>(
+          `SELECT i.id FROM interviews i JOIN turns t ON t.interview_id=i.id AND t.stage=i.stage
+           WHERE i.flow_version IN (1,2) AND i.status='active' AND i.next_attempt<=now()
+           AND t.submitted_at IS NOT NULL AND t.processed_at IS NULL ORDER BY i.next_attempt LIMIT 3`);
+        await Promise.all(rows.map(({ id }) => tryInterviewJob(id, () => processInterview(db(), id))));
+        await processRetention();
+        await expireConfigurableTurns();
+        await processConfigurableJobs();
+      });
     } catch {
       console.error('worker_indisponivel');
     } finally {

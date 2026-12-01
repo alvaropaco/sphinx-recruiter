@@ -111,10 +111,10 @@ export async function evaluate(responses: string[], scenario: Scenario, question
   return result;
 }
 
-export async function synthesize(script: string, meetingId?: string, intro = false) {
+export async function synthesize(script: string, meetingId?: string, intro = false, approvedVoice?: string) {
   const config = configuration();
   if (config.mock) return readFile(join(process.cwd(), 'fixtures', 'mock', (meetingId || (intro ? 'intro' : 'prompt')) + '.mp3'));
-  const voice = meetingId ? config.meetingVoice : config.voice;
+  const voice = approvedVoice ?? (meetingId ? config.meetingVoice : config.voice);
   const query = new URLSearchParams({ output_format: 'mp3_22050_32' });
   if (process.env.ELEVENLABS_ZERO_RETENTION === 'true') query.set('enable_logging', 'false');
   try {
@@ -134,9 +134,10 @@ export async function synthesize(script: string, meetingId?: string, intro = fal
   }
 }
 
-export async function transcribe(wav: Buffer, stage: number, scenario: Scenario) {
+export async function transcribe(wav: Buffer, stage: number, scenario?: Scenario) {
   const config = configuration();
-  if (config.mock) return stage === 1
+  if (config.mock && !scenario) return 'Resposta oral simulada para revisão.';
+  if (config.mock && scenario) return stage === 1
     ? (scenario.facts[3].includes('só se') || scenario.facts[3].includes('escalonar se')
       ? 'Eu aguardaria a confirmação e avisaria a equipe responsável pelo acompanhamento.'
       : 'Eu chamaria a liderança agora e confirmaria a autorização antes de responder ao cliente.')

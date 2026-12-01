@@ -1,19 +1,26 @@
 'use client';
 
-import { type ReactNode, type RefObject } from 'react';
-import { SphinxAvatar } from './sphinx-avatar';
+import { type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { Presenter, type PublicPresenter } from './presenter';
 import type { VoiceConversation } from '@elevenlabs/client';
 import type { MouthCue } from '../../lib/sphinx-motion';
 
-export function VoiceRoom({ children, conversation, mouth, speaking = false, live = false }: {
-  children: ReactNode; conversation?: RefObject<VoiceConversation | null>; speaking?: boolean; live?: boolean; mouth?: RefObject<MouthCue[]>;
+export function VoiceRoom({ children, conversation, mouth, speaking = false, live = false, presentation }: {
+  children: ReactNode; conversation?: RefObject<VoiceConversation | null>; speaking?: boolean; live?: boolean; mouth?: RefObject<MouthCue[]>; presentation?: PublicPresenter;
 }) {
-  return <main className={'voice-room' + (live ? ' voice-room-live' : '')}>
+  return <main className={'voice-room' + (live ? ' voice-room-live' : '') + (presentation ? ' voice-room-branded' : '')}
+    style={presentation ? { '--room-accent':presentation.accent,'--room-background':presentation.background } as CSSProperties : undefined}>
     <h1 className="voice-sr-only">Sala de entrevista com recrutadora IA</h1>
     <div className="voice-backdrop">
-      <SphinxAvatar conversation={conversation} speaking={speaking} mouth={mouth} />
+      <Presenter config={presentation} conversation={conversation} speaking={speaking} mouth={mouth} />
     </div>
-    <section className="voice-panel-wrap">{children}</section>
+    <section className="voice-panel-wrap">
+      {presentation && ((presentation.showLogo && presentation.logo) || presentation.showName) && <div className="voice-branded-mark">
+        {presentation.showLogo && presentation.logo && <img src={presentation.logo} alt="" />}
+        {presentation.showName && <span>{presentation.name}</span>}
+      </div>}
+      {children}
+    </section>
   </main>;
 }
 

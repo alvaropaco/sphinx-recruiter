@@ -83,9 +83,9 @@ export async function limitedBody(request: NextRequest, limit: number) {
   }
 }
 
-export async function bodyJson(request: NextRequest) {
+export async function bodyJson(request: NextRequest, limit = 24_000) {
   try {
-    return JSON.parse((await limitedBody(request, 24_000)).toString('utf8'));
+    return JSON.parse((await limitedBody(request, limit)).toString('utf8'));
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(400, 'dados_invalidos');

@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:integration": "node tests/integration.mjs"
+    "test:integration": "node tests/integration.mjs",
+    "test:white-label": "node --experimental-transform-types tests/worker-retention.mjs && node tests/white-label.mjs",
+    "test:upgrade": "node tests/legacy-upgrade.mjs"
   },
   "dependencies": {
     "@elevenlabs/client": "^1.38.0",

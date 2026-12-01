@@ -4,7 +4,7 @@ export function configuration() {
   const url = new URL(base);
   const sessionSecret = process.env.SESSION_SECRET || '';
   const password = process.env.ADMIN_PASSWORD || '';
-  if (sessionSecret.length < 32 || password.length < 16) throw new Error('Credenciais administrativas inválidas');
+  if (sessionSecret.length < 32 || (mock && process.env.ENABLE_LEGACY_TEST_LOGIN === 'true' && password.length < 16)) throw new Error('Credenciais administrativas inválidas');
   if (process.env.PROVIDER_MODE !== 'live' && !mock) throw new Error('PROVIDER_MODE inválido');
   if (!mock && (url.protocol !== 'https:' || !process.env.OPENAI_API_KEY ||
     !process.env.ELEVENLABS_API_KEY || !process.env.ELEVENLABS_VOICE_ID)) {
@@ -14,7 +14,7 @@ export function configuration() {
     throw new Error('Modo simulado disponível somente em loopback');
   }
   return {
-    mock, origin: url.origin, secure: url.protocol === 'https:', sessionSecret, password,
+    mock, configurable: process.env.ENABLE_CONFIGURABLE_INTERVIEWS === 'true', origin: url.origin, secure: url.protocol === 'https:', sessionSecret, password,
     questionModel: process.env.OPENAI_QUESTION_MODEL || 'gpt-4o-mini',
     evaluationModel: process.env.OPENAI_EVALUATION_MODEL || 'gpt-4o-mini',
     voice: process.env.ELEVENLABS_VOICE_ID || '',

@@ -5,8 +5,8 @@ import type { VoiceConversation } from '@elevenlabs/client';
 import { sphinxMotion, type MouthCue } from '../../lib/sphinx-motion';
 import './sphinx-avatar.css';
 
-export function SphinxAvatar({ conversation, speaking = false, mouth, portrait = false }: {
-  conversation?: RefObject<VoiceConversation | null>; speaking?: boolean; mouth?: RefObject<MouthCue[]>; portrait?: boolean;
+export function SphinxAvatar({ conversation, speaking = false, mouth, portrait = false, accent, appearance = 'natural' }: {
+  conversation?: RefObject<VoiceConversation | null>; speaking?: boolean; mouth?: RefObject<MouthCue[]>; portrait?: boolean; accent?: string; appearance?: 'natural'|'subtle'|'bright';
 }) {
   const container = useRef<HTMLDivElement>(null);
   const live = useRef({ conversation, speaking, mouth });
@@ -33,6 +33,20 @@ export function SphinxAvatar({ conversation, speaking = false, mouth, portrait =
         camera.position.set(0, 0, 6);
         const sphinx = createSphinx();
         sphinx.atmosphere.visible = !portrait;
+        if (accent) {
+          const tint = new THREE.Color(accent);
+          sphinx.root.traverse(object => {
+            if (!(object instanceof THREE.Points)) return;
+            const colors = object.geometry.getAttribute('color');
+            if (!colors) return;
+            const intensity = appearance==='subtle' ? .17 : appearance==='bright' ? .58 : .35;
+            for (let index=0;index<colors.count;index++) {
+              colors.setXYZ(index,colors.getX(index)*(1-intensity+intensity*tint.r),
+                colors.getY(index)*(1-intensity+intensity*tint.g),colors.getZ(index)*(1-intensity+intensity*tint.b));
+            }
+            colors.needsUpdate=true;
+          });
+        }
         scene.add(sphinx.atmosphere, sphinx.root);
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
         let visible = true;
@@ -85,7 +99,7 @@ export function SphinxAvatar({ conversation, speaking = false, mouth, portrait =
           previousTime = time;
           clock += elapsed;
           const cue = live.current.mouth?.current.find(item => item.start <= time && time < item.end);
-          const motion = sphinxMotion(level, volume, live.current.speaking, reduced.matches, cue, elapsed);
+          const motion = sphinxMotion(level, volume, live.current.speaking && (!accent || !reduced.matches), reduced.matches, cue, elapsed);
           level = motion.level;
           round += (motion.round - round) * .3;
           sphinx.material.uniforms.jawDrop.value = motion.jawY;
@@ -138,7 +152,7 @@ export function SphinxAvatar({ conversation, speaking = false, mouth, portrait =
       }
     })();
     return () => { disposed = true; cleanup?.(); };
-  }, [portrait]);
+  }, [portrait,accent,appearance]);
 
   return <div className={portrait ? 'sphinx-avatar sphinx-avatar-portrait' : 'sphinx-avatar'} aria-hidden="true">
     <div className="sphinx-aura" />

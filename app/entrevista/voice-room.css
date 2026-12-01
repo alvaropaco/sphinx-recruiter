@@ -36,3 +36,20 @@
 .voice-slack strong { color:#e8e8e4; font-size:.8rem; }
 .voice-room .voice-help { margin-top:.7rem; font-size:.8rem; }
 @media (max-width:640px) { .voice-panel-wrap { padding:clamp(12rem,42svh,24rem) 1.25rem max(1.75rem,env(safe-area-inset-bottom)); } .voice-panel { padding:1.5rem; } .voice-actions { flex-direction:column; } }
+
+.voice-room-branded { background:var(--room-background); }
+.voice-room-branded .voice-panel { background:color-mix(in srgb,var(--room-background) 96%,white); }
+.voice-room-branded .voice-panel button:not(.voice-secondary) { background:var(--room-accent); }
+.voice-room-branded .voice-eyebrow span { background:var(--room-accent); }
+.voice-branded-mark { display:flex; align-items:center; gap:.55rem; margin:0 0 .75rem; color:#f5f5f3; font-size:.875rem; font-weight:600; }
+.voice-branded-mark img { width:2rem; height:2rem; object-fit:contain; }
+.presenter-stage { position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; }
+.presenter-viewport { position:absolute; inset:0; }
+.presenter-viewport canvas { display:block; width:100%; height:100%; }
+.presenter-poster { width:min(75%,38rem); height:76%; object-fit:contain; }
+.presenter-sentinel-fallback { position:relative; width:min(50vw,23rem); aspect-ratio:1; border-radius:39% 39% 46% 46%;
+  clip-path:polygon(50% 0,83% 11%,100% 39%,88% 70%,64% 96%,36% 96%,12% 70%,0 39%,17% 11%);
+  background:linear-gradient(145deg,var(--room-accent,#c3eedc),#262b2a 47%,#161a19 83%); }
+.presenter-sentinel-fallback i { position:absolute; width:17%; height:2%; top:45%; background:var(--room-accent,#c3eedc); }
+.presenter-sentinel-fallback i:first-child { left:26%; transform:rotate(8deg); }
+.presenter-sentinel-fallback i:last-child { right:26%; transform:rotate(-8deg); }

@@ -5,6 +5,7 @@ export type Chunk = {
   segment: string;
   part: number;
   rate: number;
+  offset?: number;
   data: ArrayBuffer;
   createdAt: number;
 };

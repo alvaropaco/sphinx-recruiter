@@ -2,7 +2,7 @@ import pg from 'pg';
 import { readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
-const connectionString = process.env.DATABASE_URL;
+const connectionString = process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL;
 if (!connectionString) throw new Error('DATABASE_URL não configurada');
 const client = new pg.Client({ connectionString });
 await client.connect();

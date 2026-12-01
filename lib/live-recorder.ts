@@ -17,8 +17,9 @@ export class LiveRecorder {
   private readonly scope: string;
 
   constructor(private invite: string, private id: string, private stage: number,
-    private deadline: number, private offset: number, private report: (message: string) => void) {
-    this.scope = 'live-recording:' + id + ':' + stage;
+    private deadline: number, private offset: number, private report: (message: string) => void,
+    private configurable?: { turn: string; seconds: number }) {
+    this.scope = 'live-recording:' + id + ':' + (configurable?.turn ?? stage);
   }
 
   async start() {
@@ -33,13 +34,20 @@ export class LiveRecorder {
       this.gain = this.context.createGain();
       this.gain.gain.value = 0;
       source.connect(this.node).connect(this.gain).connect(this.context.destination);
+      let at = this.configurable ? Math.max(0, Math.floor((Date.now() + this.offset - (this.deadline - this.configurable.seconds * 1000)) * 16)) : 0;
+      if (this.configurable) this.node.port.postMessage({ type: 'configure', rate: 16000, size: 32000 });
       this.node.port.onmessage = ({ data }) => {
         if (data.type === 'stopped') { this.stopped?.(); return; }
         if (data.type !== 'chunk') return;
         const part = this.part++;
+        const max = (this.configurable?.seconds ?? 0) * 16000;
+        const buffer = this.configurable ? (data.buffer as ArrayBuffer).slice(0, Math.max(0,max-at)*2) : data.buffer as ArrayBuffer;
+        if (!buffer.byteLength) return;
         const item: Chunk = { key: this.scope + ':' + this.segment + ':' + part, scope: this.scope,
-          stage: this.stage, segment: this.segment, part, rate: this.context!.sampleRate,
-          data: data.buffer, createdAt: Date.now() };
+          stage: this.stage, segment: this.segment, part, rate: this.configurable ? 16000 : this.context!.sampleRate,
+          offset: this.configurable ? at : undefined, data: buffer, createdAt: Date.now() };
+        at += buffer.byteLength / 2;
+        if (this.configurable) this.rememberPart(part + 1);
         this.memory.set(item.key, item);
         const saving = saveChunk(item).then(() => {}).catch(() => {
           this.report('Não foi possível guardar o áudio neste dispositivo. Verifique o armazenamento.');
@@ -70,7 +78,8 @@ export class LiveRecorder {
       for (const item of [...chunks.values()].sort((a, b) => a.createdAt - b.createdAt || a.part - b.part)) {
         const response = await fetch('/api/interview', { method: 'POST', body: item.data, signal: AbortSignal.timeout(5000),
           headers: { 'Content-Type': 'application/octet-stream', 'X-Recording': 'retained', 'X-Interview': this.invite,
-            'X-Stage': String(item.stage), 'X-Segment': item.segment, 'X-Part': String(item.part), 'X-Sample-Rate': String(item.rate) } });
+            'X-Stage': String(item.stage), 'X-Segment': item.segment, 'X-Part': String(item.part), 'X-Sample-Rate': String(item.rate),
+            ...(this.configurable ? { 'X-Turn': this.configurable.turn, 'X-Offset': String(item.offset) } : {}) } });
         if (!response.ok || !(await response.json()).accepted) throw new Error('envio');
         this.memory.delete(item.key);
         await removeChunk(item.key).catch(() => {});
@@ -98,6 +107,33 @@ export class LiveRecorder {
     }
     await Promise.all([...this.pending]);
     await this.close();
+  }
+
+  private rememberPart(parts: number) {
+    const history = this.manifest();
+    const existing = history.find(item => item.segment === this.segment);
+    if (existing) existing.parts = parts;
+    else history.push({ segment: this.segment, parts });
+    this.localManifest = history;
+    try { localStorage.setItem(this.scope, JSON.stringify({ history, expires: Date.now()+86_400_000 })); } catch {}
+  }
+
+  private localManifest: { segment: string; parts: number }[] = [];
+
+  manifest() {
+    try {
+      const value = localStorage.getItem(this.scope);
+      if (value) {
+        const parsed = JSON.parse(value);
+        if (parsed.expires > Date.now() && Array.isArray(parsed.history)) return parsed.history as typeof this.localManifest;
+      }
+    } catch {}
+    return this.localManifest;
+  }
+
+  clearManifest() {
+    try { localStorage.removeItem(this.scope); } catch {}
+    this.localManifest = [];
   }
 
   async close() {

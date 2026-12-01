@@ -1,4 +1,16 @@
 services:
+  migrate:
+    build: .
+    command: ['sh', '-c', 'node scripts/migrate.mjs && node scripts/provision-db.mjs']
+    environment:
+      MIGRATION_DATABASE_URL: postgres://sphinx:${POSTGRES_PASSWORD:-}@db:5432/sphinx
+      APP_DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:-}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - data
   web:
     build: .
     restart: unless-stopped
@@ -9,8 +21,11 @@ services:
     environment:
       APP_URL: ${APP_URL:-http://localhost:3000}
       PROVIDER_MODE: ${PROVIDER_MODE:-live}
-      DATABASE_URL: postgres://sphinx:${POSTGRES_PASSWORD:-}@db:5432/sphinx
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      DATABASE_URL: postgres://sphinx_app:${APP_DATABASE_PASSWORD:-}@db:5432/sphinx
+      ENABLE_CONFIGURABLE_INTERVIEWS: ${ENABLE_CONFIGURABLE_INTERVIEWS:-false}
+      CONFIGURABLE_DEFAULT_AGENT_ID: ${CONFIGURABLE_DEFAULT_AGENT_ID:-}
+      CONFIGURABLE_DEFAULT_AGENT_VERSION: ${CONFIGURABLE_DEFAULT_AGENT_VERSION:-}
+      CONFIGURABLE_DEFAULT_VOICE_ID: ${CONFIGURABLE_DEFAULT_VOICE_ID:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_QUESTION_MODEL: ${OPENAI_QUESTION_MODEL:-gpt-4o-mini}
@@ -29,8 +44,8 @@ services:
       retries: 4
       start_period: 20s
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - default
       - data

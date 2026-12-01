@@ -1,4 +1,4 @@
-name: Verificar MVP
+name: Verificar entrevistas
 on:
   push:
   pull_request:
@@ -25,7 +25,10 @@ jobs:
           --health-retries 10
     env:
       APP_URL: http://127.0.0.1:3017
-      DATABASE_URL: postgres://sphinx:sphinx-ci-temporary@127.0.0.1:5432/sphinx
+      TEST_DATABASE_URL: postgres://sphinx:sphinx-ci-temporary@127.0.0.1:5432/sphinx
+      MIGRATION_DATABASE_URL: postgres://sphinx:sphinx-ci-temporary@127.0.0.1:5432/sphinx
+      DATABASE_URL: postgres://sphinx_app:0123456789abcdef0123456789abcdef@127.0.0.1:5432/sphinx
+      APP_DATABASE_PASSWORD: 0123456789abcdef0123456789abcdef
       PROVIDER_MODE: mock
       ADMIN_PASSWORD: fixture-ficticia-sem-uso-externo
       SESSION_SECRET: fixture-ficticia-para-assinar-apenas-em-ci
@@ -39,12 +42,18 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npm run migrate
+      - name: Preparar Postgres descartável
+        run: |
+          npm run migrate
+          node scripts/provision-db.mjs
+          node --input-type=module -e 'import pg from "pg"; const client=new pg.Client({connectionString:process.env.MIGRATION_DATABASE_URL}); await client.connect(); try { await client.query("CREATE DATABASE sphinx_upgrade"); } finally { await client.end(); }'
       - run: npx playwright install --with-deps chromium
       - run: npm run test:integration
-      - name: Verificar Compose de produção
+      - run: npm run test:white-label
+      - name: Testar upgrade das migrações originais
         env:
-          POSTGRES_PASSWORD: d2608942398844c5a9bab37f4221fc83
-        run: |
-          docker compose -f compose.yaml config --quiet
-          env -u ADMIN_PASSWORD -u SESSION_SECRET -u POSTGRES_PASSWORD docker compose -f compose.yaml config --quiet
+          MIGRATION_DATABASE_URL: postgres://sphinx:sphinx-ci-temporary@127.0.0.1:5432/sphinx_upgrade
+          DATABASE_URL: postgres://sphinx_app:0123456789abcdef0123456789abcdef@127.0.0.1:5432/sphinx_upgrade
+        run: npm run test:upgrade
+      - name: Verificar Compose de produção
+        run: docker compose -f compose.yaml config --quiet

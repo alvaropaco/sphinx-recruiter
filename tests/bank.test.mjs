@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { scenarios, rankedScenarios } from '../lib/scenarios.ts';
 import { sentenceCount } from '../lib/shared.ts';
 import { riddles, getRiddle } from '../lib/riddles.ts';
-import { isSlackInstruction } from '../lib/job-validation.ts';
+import { hasAssessmentEvidence, isSlackInstruction } from '../lib/job-validation.ts';
 
 test('enigmas lógicos têm identificadores únicos e gabaritos para revisão', () => {
   assert.ok(riddles.length >= 20);
@@ -39,4 +39,14 @@ test('o exercício escrito não oferece uma resposta pronta ao candidato', () =>
   assert.equal(isSlackInstruction('Thank you for your patience. We are investigating the delay.'), false);
   assert.equal(isSlackInstruction('Responda ao cliente: I will check and update you.'), false);
   assert.equal(isSlackInstruction('Escreva uma resposta ao cliente sobre o prazo em até duas frases.'), true);
+});
+
+test('assessment evidence must come from the submitted answer for that published criterion', () => {
+  const turns = [{ id: 'turn', criteria: ['communication'], response: 'I would notify the team.' }];
+  const evidence = { turn: 'turn', score: 1, evidence: 'notify the team' };
+  assert.equal(hasAssessmentEvidence('communication', evidence, turns), true);
+  assert.equal(hasAssessmentEvidence('communication', { ...evidence, evidence: 'invented excerpt' }, turns), false);
+  assert.equal(hasAssessmentEvidence('communication', { ...evidence, turn: 'other' }, turns), false);
+  assert.equal(hasAssessmentEvidence('technical', evidence, turns), false);
+  assert.equal(hasAssessmentEvidence('communication', { ...evidence, score: null }, turns), false);
 });

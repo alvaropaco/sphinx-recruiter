@@ -16,7 +16,7 @@ export const scenarioSignature = (scenario: Scenario) =>
   hash(JSON.stringify(scenario.facts.map(fact => fact.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ').trim())));
 
-export async function recordEvent(client: PoolClient | ReturnType<typeof db>, id: string, stage: number, code: string) {
+export async function recordEvent(client: ReturnType<typeof db>, id: string, stage: number, code: string) {
   await client.query(
     `INSERT INTO technical_events (interview_id, stage, code) VALUES ($1,$2,$3)
      ON CONFLICT (interview_id,stage,code) DO UPDATE SET attempts=technical_events.attempts+1, last_seen=now()`,
@@ -25,13 +25,13 @@ export async function recordEvent(client: PoolClient | ReturnType<typeof db>, id
 
 export async function isNewQuestion(client: PoolClient, question: string) {
   const { rowCount } = await client.query(
-    `SELECT 1 FROM turns WHERE normalized_question = normalize_question($1)
-        OR (normalized_question % normalize_question($1) AND similarity(normalized_question,normalize_question($1)) >= 0.64)
+    `SELECT 1 FROM turns WHERE configurable_turn IS NULL AND (normalized_question = normalize_question($1)
+        OR (normalized_question % normalize_question($1) AND similarity(normalized_question,normalize_question($1)) >= 0.64))
       LIMIT 1`, [question]);
   return rowCount === 0;
 }
 
-export async function guideFor(inviteHash: string, browserHash: string, client: PoolClient | ReturnType<typeof db> = db(), lock = false) {
+export async function guideFor(inviteHash: string, browserHash: string, client: ReturnType<typeof db> = db(), lock = false) {
   const { rows: [interview] } = await client.query<Interview>(
     'SELECT * FROM interviews WHERE invite_hash=$1' + (lock ? ' FOR UPDATE' : ''), [inviteHash]);
   if (!interview || (interview.browser_hash && interview.browser_hash !== browserHash)) {
@@ -40,7 +40,7 @@ export async function guideFor(inviteHash: string, browserHash: string, client: 
   return interview;
 }
 
-export async function currentTurn(client: PoolClient | ReturnType<typeof db>, interview: Interview, lock = false) {
+export async function currentTurn(client: ReturnType<typeof db>, interview: Interview, lock = false) {
   const { rows: [turn] } = await client.query<Turn>(
     'SELECT * FROM turns WHERE interview_id=$1 AND stage=$2' + (lock ? ' FOR UPDATE' : ''),
     [interview.id, interview.stage]);
@@ -60,7 +60,7 @@ async function conflictsWithBank(client: PoolClient, scenario: Scenario, questio
   return check.conflict;
 }
 
-async function takenScenarios(client: PoolClient | ReturnType<typeof db>) {
+async function takenScenarios(client: ReturnType<typeof db>) {
   const { rows } = await client.query<{ scenario_signature: string }>(
     'SELECT scenario_signature FROM interviews WHERE scenario_signature IS NOT NULL');
   return new Set(rows.map(row => row.scenario_signature));
@@ -76,7 +76,7 @@ export function interviewScenario(interview: Interview) {
   return getScenario(interview.scenario_id);
 }
 
-export async function remainingRiddles(client: PoolClient | ReturnType<typeof db> = db()) {
+export async function remainingRiddles(client: ReturnType<typeof db> = db()) {
   const { rows } = await client.query<{ riddle_id: number }>('SELECT riddle_id FROM interviews WHERE riddle_id IS NOT NULL');
   const used = new Set(rows.map(row => row.riddle_id));
   return riddles.filter(riddle => !used.has(riddle.id)).length;
@@ -220,7 +220,7 @@ export async function speech(inviteHash: string, browserHash: string, clip: stri
   }
   try {
     const audio = await synthesize(script, meetingId, clip === 'intro');
-    if (!isPrivateQuote) await db().query('INSERT INTO speech_cache VALUES ($1,$2) ON CONFLICT DO NOTHING', [key, audio]);
+    if (!isPrivateQuote) await db().query('INSERT INTO speech_cache(key,clip) VALUES ($1,$2) ON CONFLICT DO NOTHING', [key, audio]);
     return audio;
   } catch (error) {
     const paymentIssue = error instanceof ProviderError && error.reason === 'payment';

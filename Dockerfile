@@ -18,7 +18,7 @@ COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/fixtures ./fixtures
 COPY --from=build --chown=node:node /app/db ./db
-COPY --from=build --chown=node:node /app/scripts/migrate.mjs ./scripts/migrate.mjs
+COPY --from=build --chown=node:node /app/scripts ./scripts
 USER node
 EXPOSE 3017
-CMD ["sh", "-c", ": \"${ADMIN_PASSWORD:?Defina ADMIN_PASSWORD}\" \"${SESSION_SECRET:?Defina SESSION_SECRET}\" && node scripts/migrate.mjs && exec node server.js"]
+CMD ["node", "server.js"]

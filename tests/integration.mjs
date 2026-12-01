@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cp, mkdir } from 'node:fs/promises';
-import { once } from 'node:events';
 import { chromium, devices } from 'playwright';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import jsQR from 'jsqr';
 import pngjs from 'pngjs';
+import { prepareApplication,startApplication,stopApplication } from './helpers/application.mjs';
 import { scenarios } from '../lib/scenarios.ts';
 
 const { APP_URL, DATABASE_URL, ADMIN_PASSWORD, PROVIDER_MODE } = process.env;
@@ -16,32 +14,18 @@ const url = new URL(APP_URL);
 assert.equal(url.hostname, '127.0.0.1');
 const prefix = 'QA-' + Date.now();
 const { PNG } = pngjs;
-const pool = new pg.Pool({ connectionString: DATABASE_URL });
+const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL || DATABASE_URL });
 const servers = new Set();
 let browser;
 
 async function start() {
-  const child = spawn(process.execPath, ['.next/standalone/server.js'], {
-    env: { ...process.env, HOSTNAME: url.hostname, PORT: url.port, NEXT_TELEMETRY_DISABLED: '1' },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
+  const child = await startApplication(url,{ ENABLE_LEGACY_TEST_LOGIN:'true' });
   servers.add(child);
-  for (let retry = 0; retry < 60; retry++) {
-    if (child.exitCode !== null) throw new Error('Servidor terminou durante a inicialização.');
-    try {
-      if ((await fetch(APP_URL + '/api/health')).ok) return child;
-    } catch {}
-    await delay(200);
-  }
-  throw new Error('Health check demorou para responder.');
+  return child;
 }
 
 async function stop(child) {
-  if (child.exitCode === null) {
-    const ended = once(child, 'exit');
-    child.kill();
-    await ended;
-  }
+  await stopApplication(child);
   servers.delete(child);
 }
 
@@ -103,10 +87,7 @@ try {
   assert.equal(Number((await pool.query('SELECT count(*) FROM interviews')).rows[0].count), 0,
     'Use um banco de integração descartável e vazio.');
   await assertSeedSimilarity();
-  await mkdir('.next/standalone/.next', { recursive: true });
-  await cp('.next/static', '.next/standalone/.next/static', { recursive: true });
-  await cp('public', '.next/standalone/public', { recursive: true });
-  await cp('fixtures', '.next/standalone/fixtures', { recursive: true });
+  await prepareApplication();
   let server = await start();
   browser = await chromium.launch({
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
