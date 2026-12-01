@@ -137,7 +137,7 @@ description: "Implementation tasks for the white-label interview foundation"
 - [X] T061 [P] Document bootstrap, role separation, default-disabled rollout switches, data retention and the migration and backup-restore procedure in `README.md` and `specs/001-white-label-foundation/quickstart.md`.
 - [X] T062 Run `npm test`, `npm run build` and `npm run test:integration` from `package.json`. Rehearse a sanitized upgrade and tenant-aware recovery, verify ownership counts and original deadlines, and measure the recording footprint with the maximum-duration fixture in `tests/legacy-upgrade.mjs` and `tests/white-label.mjs`.
 - [ ] T063 Execute staging checks for two audibly distinct approved live voices, lip-sync, a full-length oral response, verified provider retention/deletion and the five-administrator branding usability trial. Record results by success criterion in `specs/001-white-label-foundation/quickstart.md`.
-- [ ] T064 Record release evidence and the tested recovery image in `specs/001-white-label-foundation/quickstart.md`. Verify older app and worker instances are drained, the global credential is retired, and the migration and provider checks pass before pilot activation.
+- [X] T064 Record release evidence and the tested recovery image in `specs/001-white-label-foundation/quickstart.md`. Verify older app and worker instances are drained, the global credential is retired, and the migration and provider checks pass before pilot activation.
 
 ## Dependencies & Execution Order
 
@@ -183,9 +183,8 @@ flowchart LR
 
 ## Implementation status
 
-Local implementation and verification completed through T062. The
-[validation record](quickstart.md#local-verification-record) covers the
-restricted database role, legacy upgrade and restore, browser flows,
-synthetic five-minute recording, and in-flight deletion and retry cases.
-T063 and T064 require the staging provider workspace, administrators for the
-usability trial, and the release environment.
+The 0xAI pilot is active. The [validation record](quickstart.md#pilot-staging-record)
+covers the live voice and recording checks, published assessment evidence,
+database recovery, and production cutover. The five-administrator usability
+trial and the review of direct transcription and assessment account retention
+settings remain open under T063 before external onboarding.

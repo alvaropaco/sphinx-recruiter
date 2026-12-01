@@ -119,5 +119,49 @@ current migration runner.
   with microphone use blocked, and confirmed partial answer and purge states. The worker test forced a
   provider deletion retry and released a transcription after its interview
   had been deleted. The recording and interview stayed deleted.
-- Compiled build, type checking and the unit suite passed. Live provider verification and the five-person administrator trial
-  remain release checks.
+- Compiled build, type checking and the unit suite passed.
+
+## Pilot staging record
+
+GitHub CI passed for the initial pilot build. A separate PostgreSQL 17
+container restored the pre-release production backup and
+verified counts of 20 interviews, 8 public invites, and 627 recording chunks.
+
+The isolated live app received distinct audio from two version-pinned
+ElevenLabs agents using signed sessions. Both agents had provider audio saving
+disabled and zero-day transcript retention configured. The live run saved,
+played and transcribed a 9,600,044-byte synthetic WAV. Chromium played the
+live interviewer, started the response countdown, rendered the 3D presenter,
+and saved a separate microphone answer for private playback.
+
+The first live assessment returned a criterion identifier outside the
+published revision. The app now supplies the allowed criterion and turn
+identifiers in the provider schema and verifies quoted evidence against the
+saved response. The staged release `16a1c85` reprocessed the full-length
+recording and completed the assessment.
+
+The five-administrator usability trial remains open. The live agent settings
+cover the conversational path. The direct transcription and assessment
+services use separate account settings.
+
+## Production pilot record
+
+Coolify first deployed `16a1c85` with configurable starts disabled. All 13
+migrations applied and the database retained 20 interviews, 8 public invites,
+and 627 recording chunks. The one-time migration service inherited a restart
+policy on the first deployment. An operator restored the service, and
+`ddedc17` explicitly disabled restarts for the migration container.
+
+Coolify deployed `ddedc17` with configurable starts enabled for the 0xAI
+workspace. The migration container exited successfully and one healthy web
+container remained on the new release. The application used the restricted
+database role. The public pages returned HTTP 200, the workspace and vacancy
+APIs returned HTTP 401 for anonymous requests, and the legacy password-only
+login form was rejected. The database retained the same legacy counts.
+
+The 0xAI pilot has 90-day application retention, two approved live voice
+choices and a named administrator activation. External company provisioning
+is disabled. The verified recovery point is the pre-release PostgreSQL dump.
+For a rollback after the first configurable interview, use the tenant-aware
+image from `ddedc17` with new starts disabled or deploy a forward fix. Follow
+the deletion replay procedure before reopening traffic after a restore.
