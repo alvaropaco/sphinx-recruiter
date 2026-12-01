@@ -1,5 +1,5 @@
 import { db, transaction } from './db';
-import { transcribe } from './providers';
+import { ProviderError, transcribe } from './providers';
 import { assessVacancy } from './job-providers';
 import type { Snapshot } from './configurable-interviews';
 import { wave } from './wave';
@@ -46,8 +46,9 @@ async function processJob(job: Job, transcriber: typeof transcribe) {
       WHERE company_id=sphinx_company() AND id=$1 AND deleted_at IS NULL AND (retain_until IS NULL OR retain_until>now())`, [job.interview_id]);
     if (!interview) return;
     result = await workResult(job, interview.snapshot, transcriber);
-  } catch {
-    console.error(job.kind === 'transcribe' ? 'configurable_stt_retry' : 'configurable_assessment_retry');
+  } catch (error) {
+    console.error(job.kind === 'transcribe' ? 'configurable_stt_retry' : 'configurable_assessment_retry',
+      error instanceof ProviderError ? error.failure ?? 'provider_error' : 'internal_error');
   }
   await transaction(async client => {
     const { rows } = await client.query(`SELECT id FROM interviews WHERE company_id=sphinx_company() AND id=$1

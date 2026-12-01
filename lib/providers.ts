@@ -12,13 +12,22 @@ function object(properties: Schema) {
 
 const text = { type: 'string' };
 export class ProviderError extends Error {
-  constructor(readonly provider: 'llm' | 'tts' | 'stt', readonly reason?: 'payment') { super(provider); }
+  constructor(readonly provider: 'llm' | 'tts' | 'stt', readonly reason?: 'payment',
+    readonly failure?: number | 'timeout' | 'transport' | 'invalid_response') { super(provider); }
 }
 
-export async function structured<T>(model: string, system: string, data: unknown, schema: Schema, validator: z.ZodType<T>) {
+function providerFailure(error: unknown, provider: 'llm' | 'stt') {
+  if (error instanceof ProviderError) return error;
+  const failure = error instanceof Error && ['TimeoutError','AbortError'].includes(error.name) ? 'timeout'
+    : error instanceof TypeError ? 'transport' : 'invalid_response';
+  return new ProviderError(provider, undefined, failure);
+}
+
+export async function structured<T>(model: string, system: string, data: unknown, schema: Schema,
+  validator: z.ZodType<T>, timeoutMs = 12_000) {
   try {
     const response = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(12000),
+      method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
       headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model, store: false, max_output_tokens: 1600,
@@ -27,14 +36,14 @@ export async function structured<T>(model: string, system: string, data: unknown
         text: { format: { type: 'json_schema', name: 'interview_result', strict: true, schema } },
       }),
     });
-    if (!response.ok) throw new Error();
+    if (!response.ok) throw new ProviderError('llm', undefined, response.status);
     const output = await response.json();
-    if (output.status !== 'completed') throw new Error();
+    if (output.status !== 'completed') throw new ProviderError('llm', undefined, 'invalid_response');
     const result = output.output?.flatMap((item: { content?: { type: string; text: string }[] }) => item.content || [])
       .find((item: { type: string }) => item.type === 'output_text');
     return validator.parse(JSON.parse(result.text));
-  } catch {
-    throw new ProviderError('llm');
+  } catch (error) {
+    throw providerFailure(error, 'llm');
   }
 }
 
@@ -148,12 +157,12 @@ export async function transcribe(wav: Buffer, stage: number, scenario?: Scenario
     form.set('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'resposta.wav');
     const suffix = process.env.ELEVENLABS_ZERO_RETENTION === 'true' ? '?enable_logging=false' : '';
     const response = await fetch('https://api.elevenlabs.io/v1/speech-to-text' + suffix, {
-      method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(25000),
+      method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(scenario ? 25_000 : 65_000),
       body: form, headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY! },
     });
-    if (!response.ok) throw new Error();
+    if (!response.ok) throw new ProviderError('stt', undefined, response.status);
     return z.object({ text: z.string().max(24_000) }).parse(await response.json()).text.trim();
-  } catch {
-    throw new ProviderError('stt');
+  } catch (error) {
+    throw providerFailure(error, 'stt');
   }
 }
